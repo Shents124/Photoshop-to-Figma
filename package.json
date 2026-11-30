@@ -1,0 +1,20 @@
+{
+  "name": "figma-image-psd-components",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Figma plugin: images folder -> components, PSD -> Figma frame reusing components by layer name",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "test": "node --test \"test/*.test.mjs\"",
+    "sample": "node scripts/make-sample-psd.mjs"
+  },
+  "dependencies": {
+    "ag-psd": "^34.2.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "pngjs": "^7.0.0"
+  }
+}

@@ -1,0 +1,60 @@
+<style>
+  * { box-sizing: border-box; }
+  body { font: 12px/1.4 Inter, system-ui, sans-serif; margin: 0; padding: 12px;
+         color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--figma-color-border, #ddd); }
+  .tab { flex: 1; padding: 8px; border: 0; background: transparent; color: var(--figma-color-text-secondary, #666);
+         cursor: pointer; border-bottom: 2px solid transparent; font-weight: 600; }
+  .tab.active { color: var(--figma-color-text, #222); border-bottom-color: var(--figma-color-bg-brand, #0d99ff); }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  label { display: block; margin-bottom: 4px; font-weight: 600; }
+  input[type=text] { width: 100%; padding: 6px; margin-bottom: 10px;
+         border: 1px solid var(--figma-color-border, #ccc); border-radius: 4px; background: transparent; color: inherit; }
+  .row { display: flex; gap: 8px; margin-bottom: 10px; }
+  button.primary, button.secondary { flex: 1; padding: 8px; border: 0; border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--figma-color-bg-brand, #0d99ff); color: var(--figma-color-text-onbrand, #fff); }
+  button.secondary { background: var(--figma-color-bg-secondary, #eee); color: inherit; }
+  button:disabled { opacity: .5; cursor: default; }
+  .hint { color: var(--figma-color-text-secondary, #666); margin: 0 0 10px; }
+  #status { white-space: pre-wrap; min-height: 80px; max-height: 230px; overflow: auto; padding: 8px;
+            border-radius: 4px; background: var(--figma-color-bg-secondary, #f5f5f5); }
+  #status .ok { color: var(--figma-color-text-success, #14ae5c); }
+  #status .warn { color: var(--figma-color-text-warning, #b86200); }
+  #status .err { color: var(--figma-color-text-danger, #e03e1a); }
+  #status .title { font-weight: 600; margin-top: 6px; }
+  input[type=file] { display: none; }
+</style>
+
+<div class="tabs">
+  <button class="tab active" data-tab="images">Ảnh → Component</button>
+  <button class="tab" data-tab="psd">PSD → Figma</button>
+</div>
+
+<div class="panel active" id="panel-images">
+  <label for="prefix">Nhóm (prefix)</label>
+  <input type="text" id="prefix" value="Avatars" placeholder="vd: Avatars hoặc Icons/UI (để trống = không nhóm)">
+  <p class="hint">Mỗi ảnh thành 1 component tên <b>prefix/đường-dẫn/tên-file</b>. Chạy lại với ảnh cùng tên sẽ cập nhật component cũ.</p>
+  <div class="row">
+    <button class="primary" id="pickFiles">Chọn file ảnh…</button>
+    <button class="primary" id="pickFolder">Chọn thư mục…</button>
+  </div>
+</div>
+
+<div class="panel" id="panel-psd">
+  <p class="hint">Layer trùng tên component (đủ tên hoặc phần cuối sau “/”) → instance, chỉnh theo kích thước layer.
+    Layer khác → ảnh. Group → group. Nên dùng Smart Object cho ảnh là component.</p>
+  <div class="row">
+    <button class="primary" id="pickPsd">Chọn file PSD…</button>
+  </div>
+</div>
+
+<input type="file" id="files" multiple accept=".png,.jpg,.jpeg,.gif,.svg">
+<input type="file" id="folder" webkitdirectory>
+<input type="file" id="psd" multiple accept=".psd,.psb">
+
+<div id="progress" class="hint"></div>
+<div id="status">PNG, JPG, GIF, SVG, PSD. Ảnh tối đa 4096×4096 px.</div>
+<div class="row" style="margin-top:10px"><button class="secondary" id="close">Đóng</button></div>
+
+<!-- BUNDLE -->
