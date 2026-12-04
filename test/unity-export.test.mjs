@@ -1,0 +1,271 @@
+// exportUnity với API `figma` giả lập. Đặt FIGMA_UNITY_OUT=<file> để ghi JSON ra (dùng thử importer trong Unity).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { PNG } from 'pngjs';
+import { exportUnity } from '../src/code/unity.js';
+
+const pngSize = (bytes) => {
+  const png = PNG.sync.read(Buffer.from(bytes));
+  return { width: png.width, height: png.height };
+};
+const solidPng = (w, h, rgba) => {
+  const png = new PNG({ width: w, height: h });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set(rgba, i);
+  return new Uint8Array(PNG.sync.write(png));
+};
+
+const images = new Map([
+  ['h-bg', new Uint8Array(readFileSync('Component/avatar_0.png'))],
+  ['h-icon', new Uint8Array(readFileSync('Component/avatar_1.png'))],
+  ['h-gear', new Uint8Array(readFileSync('Component/avatar_12.png'))],
+  ['h-shine', new Uint8Array(readFileSync('Component/avatar_13.png'))],
+  ['h-ok', new Uint8Array(readFileSync('Component/avatar_18.png'))],
+]);
+const BG = pngSize(images.get('h-bg'));
+const ICON = pngSize(images.get('h-icon'));
+
+globalThis.figma = {
+  getImageByHash: (h) =>
+    images.has(h)
+      ? { getBytesAsync: async () => images.get(h), getSizeAsync: async () => pngSize(images.get(h)) }
+      : null,
+  base64Encode: (bytes) => Buffer.from(bytes).toString('base64'),
+};
+
+let nextId = 1;
+/** Node giả: ax/ay là toạ độ tuyệt đối góc trên-trái. */
+function node(type, props = {}, children) {
+  const { ax = 0, ay = 0, pluginData = {}, ...rest } = props;
+  const n = {
+    type,
+    id: `${nextId++}:1`,
+    name: type.toLowerCase(),
+    visible: true,
+    opacity: 1,
+    blendMode: type === 'GROUP' || type === 'FRAME' ? 'PASS_THROUGH' : 'NORMAL',
+    width: 10,
+    height: 10,
+    fills: [],
+    strokes: [],
+    effects: [],
+    constraints: { horizontal: 'MIN', vertical: 'MIN' },
+    getPluginData: (k) => pluginData[k] || '',
+    exportAsync: async () => solidPng(n.width, n.height, [200, 50, 50, 255]),
+    ...rest,
+  };
+  if (type === 'GROUP') delete n.constraints;
+  if (!('cornerRadius' in rest) && type !== 'GROUP') n.cornerRadius = 0;
+  n.absoluteTransform = [
+    [1, 0, ax],
+    [0, 1, ay],
+  ];
+  n.absoluteRenderBounds = { x: ax, y: ay, width: n.width, height: n.height };
+  if (children) {
+    n.children = children;
+    children.forEach((c) => (c.parent = n));
+  }
+  return n;
+}
+const imageFill = (imageHash) => [{ type: 'IMAGE', imageHash, scaleMode: 'FILL', visible: true, opacity: 1 }];
+const solid = (r, g, b, opacity = 1) => [{ type: 'SOLID', color: { r, g, b }, opacity, visible: true }];
+const seg = (start, end, extra = {}) => ({
+  start,
+  end,
+  fontName: { family: 'Roboto', style: 'Bold' },
+  fontSize: 32,
+  fills: solid(1, 1, 1),
+  textCase: 'ORIGINAL',
+  textDecoration: 'NONE',
+  letterSpacing: { unit: 'PERCENT', value: 0 },
+  lineHeight: { unit: 'AUTO' },
+  ...extra,
+});
+/** TEXT giả: segments = kết quả getStyledTextSegments */
+function textNode(characters, segments, props = {}) {
+  return node('TEXT', {
+    characters,
+    textAlignHorizontal: 'CENTER',
+    textAlignVertical: 'CENTER',
+    textAutoResize: 'WIDTH_AND_HEIGHT',
+    strokeWeight: 0,
+    strokeAlign: 'OUTSIDE',
+    getStyledTextSegments: () => segments,
+    ...props,
+  });
+}
+const byNameIn = (prefab, name) => prefab.nodes.find((n) => n.name === name);
+const instance = (main, props) => node('INSTANCE', { ...props, getMainComponentAsync: async () => main });
+
+// Component 1 ảnh (giống component dùng chung tạo từ PSD)
+const iconComp = node('COMPONENT', { name: 'Shared/icon', key: 'k-icon', width: ICON.width, height: ICON.height, fills: imageFill('h-icon') });
+// Page Shared: section tự tạo của plugin (không phải nhóm) và section nhóm "icon_gear"
+node('SECTION', { name: 'Dùng chung (từ PSD)', pluginData: { groupPath: '__psd_shared__' } }, [iconComp]);
+const gearComp = node('COMPONENT', { name: 'icon_gear_01', key: 'k-gear', width: 50, height: 50, fills: imageFill('h-gear') });
+node('SECTION', { name: 'icon_gear' }, [gearComp]);
+const okBtnComp = node('COMPONENT', { name: 'button/btn_ok', key: 'k-ok', width: 50, height: 50, fills: imageFill('h-ok') });
+// Component phức tạp: nền + chữ
+const okComp = node('COMPONENT', { name: 'Buttons/OK', width: 120, height: 40, ax: 5000, ay: 0 }, [
+  node('RECTANGLE', { name: 'bg', ax: 5000, ay: 0, width: 120, height: 40, fills: [{ type: 'SOLID', color: { r: 0, g: 0.5, b: 1 }, visible: true }] }),
+  node('RECTANGLE', { name: 'shine', ax: 5000, ay: 0, width: 40, height: 40, fills: imageFill('h-shine') }),
+  textNode('OK', [seg(0, 2, { fontSize: 20 })], { name: 'label', ax: 5010, ay: 10, width: 100, height: 20 }),
+]);
+
+function screens() {
+  const home = node(
+    'FRAME',
+    { name: 'Home', ax: 1000, ay: 0, width: 400, height: 300, clipsContent: true },
+    [
+      node('RECTANGLE', { name: '_PSD preview', ax: 1000, ay: 0, width: 400, height: 300, fills: imageFill('h-bg'), pluginData: { role: 'preview' } }),
+      node('RECTANGLE', { name: 'bg', ax: 1000, ay: 0, width: BG.width, height: BG.height, fills: imageFill('h-bg') }),
+      // ảnh thường trùng ảnh của component, đứng trước instance -> sprite vẫn thuộc component
+      node('RECTANGLE', { name: 'icon_flat', ax: 1300, ay: 0, width: ICON.width, height: ICON.height, fills: imageFill('h-icon') }),
+      node('GROUP', { name: 'row', ax: 1010, ay: 100, width: 300, height: 80 }, [
+        instance(iconComp, { name: 'icon', ax: 1010, ay: 100, width: ICON.width, height: ICON.height }),
+        instance(iconComp, { name: 'icon', ax: 1100, ay: 100, width: ICON.width * 2, height: ICON.height * 2, opacity: 0.5 }),
+        instance(okComp, { name: 'btn', ax: 1200, ay: 100, width: 240, height: 80 }), // scale x2
+      ]),
+      textNode('Gold: 100', [seg(0, 6), seg(6, 9, { fills: solid(1, 0.8, 0), fontName: { family: 'Roboto', style: 'Black' } })], {
+        name: 'title',
+        ax: 1100,
+        ay: 250,
+        width: 200,
+        height: 30,
+        strokes: solid(0, 0, 0),
+        strokeWeight: 3,
+        effects: [{ type: 'DROP_SHADOW', visible: true, color: { r: 0, g: 0, b: 0, a: 0.5 }, offset: { x: 0, y: 4 }, radius: 2 }],
+      }),
+      textNode('Fancy', [seg(0, 5, { fills: [{ type: 'GRADIENT_LINEAR', visible: true }] })], {
+        name: 'fancy',
+        ax: 1100,
+        ay: 200,
+        width: 100,
+        height: 30,
+      }),
+      node('RECTANGLE', {
+        name: 'overlay',
+        ax: 1000,
+        ay: 0,
+        width: 400,
+        height: 300,
+        opacity: 0.5,
+        constraints: { horizontal: 'STRETCH', vertical: 'STRETCH' },
+        fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 0.8, visible: true }],
+      }),
+    ],
+  );
+  const shop = node('FRAME', { name: 'Shop', ax: 2000, ay: 0, width: 400, height: 300, pluginData: { psdSource: 'Shop_export' } }, [
+    instance(iconComp, { name: 'gem', ax: 2010, ay: 10, width: ICON.width, height: ICON.height }),
+    instance(gearComp, { name: 'gear', ax: 2100, ay: 10, width: 50, height: 50 }),
+    instance(okBtnComp, { name: 'ok', ax: 2200, ay: 10, width: 50, height: 50 }),
+    instance(okComp, { name: 'buy', ax: 2100, ay: 200, width: 150, height: 40 }), // khác tỉ lệ -> resize
+  ]);
+  return [home, shop];
+}
+
+test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', async () => {
+  const result = await exportUnity(screens(), { fileName: 'Test file', fileId: 'F1' });
+  const data = JSON.parse(result.json);
+  if (process.env.FIGMA_UNITY_OUT) writeFileSync(process.env.FIGMA_UNITY_OUT, result.json);
+
+  assert.equal(data.format, 'figma-unity');
+  assert.equal(result.fileName, 'Test_file.unity.json');
+  // component trước, màn hình sau; component chỉ xuất 1 lần dù dùng ở 2 màn
+  assert.deepEqual(
+    data.prefabs.map((p) => p.path),
+    ['Components/Buttons/OK', 'Screens/Home', 'Screens/Shop'],
+  );
+
+  // id ổn định để Unity tìm lại asset dù đã bị chuyển thư mục
+  assert.equal(data.fileId, 'F1');
+  assert.deepEqual(
+    data.prefabs.map((p) => p.key.replace(/_\d+:1$/, '_<id>')),
+    ['comp_F1_<id>', 'screen_F1_<id>', 'screen_F1_psd:Shop_export'],
+  );
+  const sprites = new Map(data.sprites.map((s) => [s.key, s]));
+  // Sprite dùng chung: đường dẫn trong thư mục dùng chung (bỏ "Shared/"), nhóm theo tên / section
+  assert.equal(sprites.get('img_h-icon').path, 'icon.png');
+  assert.equal(sprites.get('img_h-icon').scope, 'shared');
+  assert.equal(sprites.get('img_h-gear').path, 'icon_gear/icon_gear_01.png');
+  assert.equal(sprites.get('img_h-ok').path, 'button/btn_ok.png');
+  // ảnh con của component phức tạp: dùng chung, nằm theo tên component
+  assert.equal(sprites.get('img_h-shine').scope, 'shared');
+  assert.equal(sprites.get('img_h-shine').path, 'Buttons/OK/shine.png');
+  assert.match(sprites.get('img_h-shine').slot, /^comp_F1_\d+:1\/shine$/);
+  assert.equal(sprites.get('img_h-icon').slot, 'comp_k-icon');
+  assert.equal(byNameIn(data.prefabs[1], 'icon_flat').sprite, 'img_h-icon');
+  assert.equal(sprites.get('img_h-bg').scope, 'screen');
+  assert.match(sprites.get('img_h-bg').slot, /^screen_F1_\d+:1\/bg$/);
+  assert.equal(sprites.get('img_h-bg').path, 'Screens/Home/bg.png');
+  assert.equal(data.sprites.length, new Set(data.sprites.map((s) => s.path.toLowerCase())).size);
+
+  const home = data.prefabs[1];
+  const byName = (prefab, name) => prefab.nodes.filter((n) => n.name === name);
+  assert.equal(byName(home, '_PSD preview').length, 0, 'bỏ qua preview');
+  assert.deepEqual(home.nodes[0].anchorMin, { x: 0, y: 0 });
+  assert.deepEqual(home.nodes[0].anchorMax, { x: 1, y: 1 });
+  assert.equal(home.nodes[0].mask, false, 'gốc màn hình không cần RectMask2D');
+
+  const [icon1, icon2] = byName(home, 'icon');
+  assert.equal(icon1.sprite, 'img_h-icon');
+  assert.equal(icon2.sprite, 'img_h-icon');
+  assert.equal(icon2.color.a, 0.5, 'opacity của ảnh gộp vào màu');
+  const row = byName(home, 'row')[0];
+  assert.equal(home.nodes[icon1.parent], row);
+  // con của group tính từ góc group: icon1 ở (0,0) trong group 300x80
+  assert.deepEqual(icon1.offsetMax, { x: ICON.width, y: 0 });
+
+  const btn = byName(home, 'btn')[0];
+  assert.equal(btn.kind, 'prefab');
+  assert.equal(btn.prefab, data.prefabs[0].key);
+  assert.deepEqual(btn.scale, { x: 2, y: 2 }, 'instance scale đều -> localScale');
+  assert.equal(btn.offsetMax.x - btn.offsetMin.x, 120, 'giữ kích thước component');
+
+  assert.equal(data.textMode, 'tmp');
+  const title = byName(home, 'title')[0];
+  assert.equal(title.kind, 'text');
+  assert.equal(title.text.characters, 'Gold: 100');
+  assert.equal(title.text.fontFamily, 'Roboto');
+  assert.equal(title.text.alignH, 'CENTER');
+  assert.equal(title.text.autoWidth, true);
+  assert.deepEqual([title.text.outline, title.text.outlineWidth, title.text.outlinePosition], [true, 3, 'OUTSIDE']);
+  assert.deepEqual([title.text.shadow, title.text.shadowOffset, title.text.shadowColor.a], [true, { x: 0, y: 4 }, 0.5]);
+  assert.deepEqual(
+    title.text.runs.map((r) => [r.start, r.end, r.fontStyle, r.color.b]),
+    [
+      [0, 6, 'Bold', 1],
+      [6, 9, 'Black', 0],
+    ],
+  );
+  const fancy = byName(home, 'fancy')[0];
+  assert.equal(fancy.kind, 'image', 'text gradient -> ảnh');
+  assert.match(sprites.get(fancy.sprite).path, /^Screens\/Home\/fancy\.png$/);
+  assert.equal(byName(data.prefabs[0], 'label')[0].kind, 'text');
+
+  const overlay = byName(home, 'overlay')[0];
+  assert.deepEqual([overlay.anchorMin, overlay.anchorMax], [{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+  assert.deepEqual(overlay.color, { r: 0, g: 0, b: 0, a: 0.4 });
+
+  const shop = data.prefabs[2];
+  assert.equal(byName(shop, 'gem')[0].sprite, 'img_h-icon');
+  const buy = byName(shop, 'buy')[0];
+  assert.equal(buy.prefab, data.prefabs[0].key);
+  assert.deepEqual(buy.scale, { x: 1, y: 1 });
+  assert.equal(buy.offsetMax.x - buy.offsetMin.x, 150, 'khác tỉ lệ -> đổi kích thước');
+
+  assert.ok(result.warnings.some((w) => /gradient/.test(w.message)));
+  assert.equal(result.textCount, 2);
+});
+
+test('exportUnity: chế độ Ảnh -> mọi text render thành sprite', async () => {
+  const result = await exportUnity(screens(), { fileName: 'x', textMode: 'image' });
+  const data = JSON.parse(result.json);
+  assert.equal(data.textMode, 'image');
+  const texts = data.prefabs.flatMap((p) => p.nodes).filter((n) => n.kind === 'text');
+  assert.equal(texts.length, 0);
+  assert.ok(result.warnings.some((w) => /3 text xuất dạng ảnh/.test(w.message)));
+});
+
+test('exportUnity: không chọn frame -> lỗi rõ ràng', async () => {
+  await assert.rejects(exportUnity([node('RECTANGLE')], { fileName: 'x' }), /Hãy chọn/);
+});

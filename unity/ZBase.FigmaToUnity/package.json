@@ -1,0 +1,11 @@
+{
+  "name": "com.zbase.figmatounity",
+  "displayName": "ZBase.FigmaToUnity",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "type": "tool",
+  "description": "Dựng prefab uGUI từ file .unity.json xuất bởi plugin Figma (Photoshop-to-Figma): sprite, RectTransform theo constraints, prefab lồng cho component dùng chung. Import lại cập nhật prefab tại chỗ.",
+  "dependencies": {
+    "com.unity.ugui": "1.0.0"
+  }
+}

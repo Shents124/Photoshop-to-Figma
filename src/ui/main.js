@@ -1,5 +1,6 @@
 import { readPsd } from 'ag-psd';
 import { psdToTree } from './psd.js';
+import { pixelHash } from './hash.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|svg)$/i;
 const PSD_EXT = /\.(psd|psb)$/i;
@@ -29,6 +30,8 @@ $('close').onclick = () => send({ type: 'close' });
 $('files').onchange = (e) => uploadImages(e.target);
 $('folder').onchange = (e) => uploadImages(e.target);
 $('psd').onchange = (e) => importPsds(e.target);
+$('exportUnity').onclick = () => exportUnity();
+$('autoShare').onchange = () => ($('sameFile').disabled = !$('autoShare').checked);
 
 // ---------------------------------------------------------------------------
 // Chờ kết quả từ code.js
@@ -43,6 +46,10 @@ onmessage = (event) => {
   if (!msg) return;
   if (msg.type === 'progress') {
     progress(`Đang xử lý ${Math.min(msg.done + 1, msg.total)}/${msg.total}: ${msg.name}`);
+  } else if (msg.type === 'selection') {
+    $('selection').textContent = msg.count
+      ? `Đã chọn ${msg.count}: ${msg.names.join(', ')}${msg.count > msg.names.length ? '…' : ''}`
+      : 'Chưa chọn gì';
   } else if (msg.type === 'done' && pending) {
     pending.resolve(msg);
     pending = null;
@@ -72,10 +79,22 @@ function renderUpload(r) {
 }
 
 function renderPsd(r) {
-  line(`${r.name}: ${r.instances} instance, ${r.images} ảnh, ${r.groups} group, ${r.errors.length} lỗi`, r.errors.length ? 'warn' : 'ok');
+  line(
+    `${r.name}: ${r.instances} instance, ${r.sharedUses} dùng chung, ${r.texts} text, ${r.images} ảnh, ${r.groups} group, ${r.errors.length} lỗi`,
+    r.errors.length ? 'warn' : 'ok',
+  );
   if (r.matches.length) {
     line('Dùng component:', 'title');
     for (const m of r.matches) line(`◇ ${m.layer} → ${m.component}${m.how === 'tail' ? ' (khớp phần cuối)' : ''}`);
+  }
+  if (r.shared && r.shared.length) {
+    line('Component dùng chung (page Shared):', 'title');
+    for (const s of r.shared) {
+      const extra = [s.created ? 'mới' : '', `${s.uses} layer`, s.promoted ? `đổi ${s.promoted} ảnh cũ thành instance` : '']
+        .filter(Boolean)
+        .join(', ');
+      line(`◆ ${s.name} (${extra})`);
+    }
   }
   if (r.warnings.length) {
     line('Cảnh báo:', 'title');
@@ -160,6 +179,13 @@ function encodePng(source) {
   );
 }
 
+/** Hash pixel của layer (RGBA 8-bit) để tìm layer giống hệt giữa các file. */
+function hashLayer(layer) {
+  const data = layer.imageData;
+  if (!data || !data.width || !data.height) return null;
+  return pixelHash(to8Bit(data.data), data.width, data.height);
+}
+
 async function importPsds(input) {
   const picked = [...input.files].filter((f) => PSD_EXT.test(f.name)).sort(byPath);
   input.value = '';
@@ -181,9 +207,14 @@ async function importPsds(input) {
         useImageData: true,
       });
       progress(`Đang xuất ảnh layer của ${file.name}…`);
-      const doc = await psdToTree(psd, { name, encode: encodePng });
+      const doc = await psdToTree(psd, { name, encode: encodePng, hash: hashLayer });
       const done = waitForDone();
-      send({ type: 'psd', doc });
+      const options = {
+        autoShare: $('autoShare').checked,
+        sameFile: $('sameFile').checked,
+        textAsText: $('textAsText').checked,
+      };
+      send({ type: 'psd', doc, options });
       renderPsd(await done);
     } catch (err) {
       line(`✗ ${file.name}: ${err.message || err}`, 'err');
@@ -191,4 +222,52 @@ async function importPsds(input) {
   }
   progress('');
   setBusy(false);
+}
+
+// ---------------------------------------------------------------------------
+// Luồng 3: Figma -> Unity
+// ---------------------------------------------------------------------------
+function download(fileName, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function renderUnity(r) {
+  const mb = (r.json.length / 1048576).toFixed(1);
+  const mode = { tmp: 'TextMeshPro', legacy: 'Legacy Text', image: 'ảnh' }[r.textMode];
+  line(
+    `Đã xuất ${r.fileName} (${mb} MB): ${r.prefabCount} prefab, ${r.spriteCount} sprite, ${r.textCount} text (${mode})`,
+    r.warnings.length ? 'warn' : 'ok',
+  );
+  line('Prefab:', 'title');
+  for (const p of r.prefabs) line(p);
+  if (r.warnings.length) {
+    line('Cảnh báo:', 'title');
+    for (const w of r.warnings) line(`⚠ ${w.node}: ${w.message}`, 'warn');
+  }
+}
+
+async function exportUnity() {
+  setBusy(true);
+  statusEl.textContent = '';
+  try {
+    progress('Đang xuất…');
+    const done = waitForDone();
+    const textMode = document.querySelector('input[name=textMode]:checked').value;
+    send({ type: 'unity', options: { textMode } });
+    const result = await done;
+    download(result.fileName, result.json);
+    renderUnity(result);
+  } catch (err) {
+    line(`✗ ${err.message || err}`, 'err');
+  } finally {
+    progress('');
+    setBusy(false);
+  }
 }

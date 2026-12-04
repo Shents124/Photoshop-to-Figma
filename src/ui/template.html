@@ -3,7 +3,7 @@
   body { font: 12px/1.4 Inter, system-ui, sans-serif; margin: 0; padding: 12px;
          color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
   .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--figma-color-border, #ddd); }
-  .tab { flex: 1; padding: 8px; border: 0; background: transparent; color: var(--figma-color-text-secondary, #666);
+  .tab { flex: 1; padding: 8px 2px; border: 0; background: transparent; color: var(--figma-color-text-secondary, #666);
          cursor: pointer; border-bottom: 2px solid transparent; font-weight: 600; }
   .tab.active { color: var(--figma-color-text, #222); border-bottom-color: var(--figma-color-bg-brand, #0d99ff); }
   .panel { display: none; }
@@ -24,11 +24,17 @@
   #status .err { color: var(--figma-color-text-danger, #e03e1a); }
   #status .title { font-weight: 600; margin-top: 6px; }
   input[type=file] { display: none; }
+  .check { display: flex; gap: 6px; align-items: flex-start; font-weight: normal; margin-bottom: 6px; }
+  .check input { margin: 2px 0 0; }
+  .sub { margin-left: 20px; }
+  #selection { font-weight: 600; margin-bottom: 10px; }
+  .radios { display: flex; gap: 12px; margin-bottom: 4px; }
 </style>
 
 <div class="tabs">
   <button class="tab active" data-tab="images">Ảnh → Component</button>
   <button class="tab" data-tab="psd">PSD → Figma</button>
+  <button class="tab" data-tab="unity">Figma → Unity</button>
 </div>
 
 <div class="panel active" id="panel-images">
@@ -44,8 +50,30 @@
 <div class="panel" id="panel-psd">
   <p class="hint">Layer trùng tên component (đủ tên hoặc phần cuối sau “/”) → instance, chỉnh theo kích thước layer.
     Layer khác → ảnh. Group → group. Nên dùng Smart Object cho ảnh là component.</p>
+  <label class="check"><input type="checkbox" id="autoShare" checked>
+    <span>Layer giống hệt (pixel) với màn đã import → component dùng chung ở page <b>Shared</b>, ảnh cũ đổi thành instance</span></label>
+  <label class="check sub"><input type="checkbox" id="sameFile" checked>
+    <span>Tính cả layer lặp lại trong cùng 1 file PSD</span></label>
+  <label class="check"><input type="checkbox" id="textAsText" checked>
+    <span>Text layer → <b>chữ</b> Figma (font, cỡ, màu, stroke, shadow). Thiếu font → font thay thế + cảnh báo</span></label>
   <div class="row">
     <button class="primary" id="pickPsd">Chọn file PSD…</button>
+  </div>
+</div>
+
+<div class="panel" id="panel-unity">
+  <p class="hint">Chọn frame (màn hình), component hoặc section trên canvas rồi bấm Xuất. Mở file <b>.unity.json</b> trong Unity:
+    <b>Tools → Figma → Unity</b> để dựng prefab uGUI. Component dùng chung → sprite / prefab dùng chung.</p>
+  <div id="selection">Chưa chọn gì</div>
+  <label>Text trong Unity</label>
+  <div class="radios">
+    <label class="check"><input type="radio" name="textMode" value="tmp" checked><span><b>TextMeshPro</b></span></label>
+    <label class="check"><input type="radio" name="textMode" value="legacy"><span><b>Legacy Text</b></span></label>
+    <label class="check"><input type="radio" name="textMode" value="image"><span><b>Ảnh</b></span></label>
+  </div>
+  <p class="hint">Text có màu gradient, nhiều stroke, effect khác drop shadow → luôn xuất dạng ảnh.</p>
+  <div class="row">
+    <button class="primary" id="exportUnity">Xuất JSON cho Unity</button>
   </div>
 </div>
 

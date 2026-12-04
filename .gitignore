@@ -1,0 +1,30 @@
+# Thư viện npm: cài lại bằng `npm install`
+node_modules/
+
+# code.js và ui.html là file build nhưng VẪN commit: người dùng cài plugin Figma không cần chạy npm.
+# File build tạm (nếu có)
+ui.bundle.js
+*.tsbuildinfo
+
+# Log
+*.log
+npm-debug.log*
+
+# File sinh ra khi dùng tool (không thuộc mã nguồn)
+*_export.psd
+*_export.psb
+*_export_report.txt
+*.unity.json
+
+# Hệ điều hành
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Cài đặt cá nhân của Claude Code
+.claude/settings.local.json

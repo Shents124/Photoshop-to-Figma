@@ -1,23 +1,28 @@
-// Sandbox Figma: 2 luồng
+// Sandbox Figma: 3 luồng
 //  - 'upload': ảnh trên máy -> component (cập nhật lại theo pluginData 'sourcePath')
-//  - 'psd'   : cây layer PSD -> frame; layer trùng tên component -> instance, còn lại -> ảnh
+//  - 'psd'   : cây layer PSD -> frame; layer trùng tên component -> instance;
+//              layer giống hệt pixel với màn khác -> component dùng chung (page "Shared"); còn lại -> ảnh
+//  - 'unity' : frame đang chọn -> file JSON (layout + sprite) cho Unity dựng prefab
 import { buildIndex, matchComponent } from './components.js';
 import { toFigmaBlendMode } from './blend.js';
 import { groupPathOf, gridPositions, contentBottom, fitBox } from './layout.js';
+import { countHashes, planShared, pickComponentName, uniqueName } from './shared.js';
+import { buildFontIndex, matchFont, FALLBACK_FONT } from './fonts.js';
+import { exportUnity } from './unity.js';
 
 const GAP = 40;
 const MAX_ROW_WIDTH = 2000;
 
-figma.showUI(__html__, { width: 380, height: 480, themeColors: true });
+figma.showUI(__html__, { width: 380, height: 520, themeColors: true });
 
 const errorMessage = (err) => String(err && err.message ? err.message : err);
 
 // ---------------------------------------------------------------------------
 // Vị trí đặt nội dung mới trên page
 // ---------------------------------------------------------------------------
-function pageBounds(exclude) {
+function pageBounds(exclude, page = figma.currentPage) {
   let minX = null, minY = null, maxX = null, maxY = null;
-  for (const n of figma.currentPage.children) {
+  for (const n of page.children) {
     if (!('x' in n) || (exclude && exclude.has(n))) continue;
     minX = minX === null ? n.x : Math.min(minX, n.x);
     minY = minY === null ? n.y : Math.min(minY, n.y);
@@ -192,17 +197,200 @@ async function handleUpload(files) {
 }
 
 // ---------------------------------------------------------------------------
-// Luồng 2: PSD -> frame (dùng lại component theo tên layer)
+// Luồng 2: PSD -> frame (dùng lại component theo tên layer / theo pixel)
 // ---------------------------------------------------------------------------
-async function collectComponentEntries() {
+function isInsideInstance(node) {
+  for (let n = node.parent; n; n = n.parent) if (n.type === 'INSTANCE') return true;
+  return false;
+}
+
+/** Tên file PSD của frame chứa node (frame có thể đã bị kéo vào section/frame khác). */
+function psdSourceOf(node) {
+  for (let n = node.parent; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) {
+    const source = n.getPluginData('psdSource');
+    if (source) return source;
+  }
+  return '';
+}
+
+/** Ảnh do plugin tạo từ PSD (có pluginData 'pixelHash'), trên mọi page. */
+function findHashedRects() {
+  let nodes;
+  try {
+    nodes = figma.root.findAllWithCriteria({ types: ['RECTANGLE'], pluginData: { keys: ['pixelHash'] } });
+  } catch (err) {
+    nodes = figma.root.findAllWithCriteria({ types: ['RECTANGLE'] }); // API cũ chưa lọc được theo pluginData
+  }
+  return nodes.filter((n) => n.getPluginData('pixelHash') && !isInsideInstance(n));
+}
+
+/**
+ * Quét cả file một lần trước khi import:
+ *  - entries      : component để so khớp theo tên layer (bỏ component tự tạo từ layer trùng)
+ *  - sharedByHash : component dùng chung đã có, theo hash pixel
+ *  - rectsByHash  : ảnh thường đã import trước đó, theo hash pixel
+ */
+async function scanFile(docName) {
   await figma.loadAllPagesAsync();
   const entries = [];
+  const sharedByHash = new Map();
+  const takenNames = new Set();
   for (const n of figma.root.findAllWithCriteria({ types: ['COMPONENT', 'COMPONENT_SET'] })) {
     if (n.type === 'COMPONENT' && n.parent && n.parent.type === 'COMPONENT_SET') continue;
+    takenNames.add(n.name.toLowerCase());
+    const hash = n.type === 'COMPONENT' ? n.getPluginData('pixelHash') : '';
+    if (hash) sharedByHash.set(hash, n);
+    // Component tự tạo lấy tên từ layer ("bg", "icon"...) -> chỉ khớp theo pixel, không theo tên.
+    if (n.getPluginData('autoShared')) continue;
     const target = n.type === 'COMPONENT_SET' ? n.defaultVariant : n;
     if (target) entries.push({ name: n.name, target });
   }
-  return entries;
+
+  const rectsByHash = new Map();
+  for (const r of findHashedRects()) {
+    const hash = r.getPluginData('pixelHash');
+    const entry = rectsByHash.get(hash) || { rects: [], names: [], others: 0 };
+    entry.rects.push(r);
+    entry.names.push(r.name);
+    // Ảnh nằm trong frame của chính file PSD này (import lại bản mới) không tính là "trùng màn khác".
+    if (psdSourceOf(r) !== docName) entry.others++;
+    rectsByHash.set(hash, entry);
+  }
+  return { entries, sharedByHash, rectsByHash, takenNames };
+}
+
+// ---------------------------------------------------------------------------
+// Component dùng chung: page "Shared", section "Dùng chung (từ PSD)"
+// ---------------------------------------------------------------------------
+const SHARED_PAGE_NAME = 'Shared';
+const SHARED_SECTION_KEY = '__psd_shared__';
+
+async function getSharedSection() {
+  const pages = figma.root.children;
+  let page = pages.find((p) => p.getPluginData('role') === 'shared') || pages.find((p) => p.name === SHARED_PAGE_NAME);
+  if (!page) {
+    page = figma.createPage();
+    page.name = SHARED_PAGE_NAME;
+  }
+  page.setPluginData('role', 'shared');
+  await page.loadAsync();
+
+  let section = page.findChild((n) => n.type === 'SECTION' && n.getPluginData('groupPath') === SHARED_SECTION_KEY);
+  if (!section) {
+    const b = pageBounds(null, page);
+    section = figma.createSection();
+    page.appendChild(section);
+    section.name = 'Dùng chung (từ PSD)';
+    section.setPluginData('groupPath', SHARED_SECTION_KEY);
+    section.x = b ? b.minX : 0;
+    section.y = b ? b.maxY + SECTION_GAP : 0;
+  }
+  return section;
+}
+
+function setFillOpacity(inst, comp, opacity) {
+  if (opacity == null || opacity >= 0.999) return;
+  inst.fills = comp.fills.map((p) => Object.assign({}, p, { opacity }));
+}
+
+/** Thay ảnh thường (import trước đây) bằng instance của component dùng chung, giữ vị trí/thuộc tính. */
+function replaceWithInstance(rect, comp) {
+  const parent = rect.parent;
+  const inst = comp.createInstance();
+  // Chèn trước rồi mới xoá ảnh: group mất con cuối cùng sẽ tự bị xoá.
+  parent.insertChild(parent.children.indexOf(rect), inst);
+  sizeInstance(inst, comp, rect.width, rect.height);
+  inst.relativeTransform = rect.relativeTransform;
+  inst.name = rect.name;
+  inst.visible = rect.visible;
+  inst.opacity = rect.opacity;
+  inst.blendMode = rect.blendMode;
+  if (rect.effects.length) inst.effects = rect.effects;
+  inst.constraints = rect.constraints;
+  const fill = rect.fills[0];
+  setFillOpacity(inst, comp, fill && fill.opacity);
+  for (const key of rect.getPluginDataKeys()) {
+    if (key !== 'pixelHash') inst.setPluginData(key, rect.getPluginData(key));
+  }
+  inst.locked = rect.locked;
+  rect.remove();
+  return inst;
+}
+
+/** Tạo / lấy component dùng chung theo hash pixel, đổi ảnh cũ cùng hash thành instance. */
+class SharedLibrary {
+  constructor({ toShare, scan, docCounts, section, warn }) {
+    this.warn = warn;
+    this.toShare = toShare;
+    this.byHash = scan.sharedByHash;
+    this.rectsByHash = scan.rectsByHash;
+    this.takenNames = scan.takenNames;
+    this.docCounts = docCounts;
+    this.section = section;
+    this.created = [];
+    this.report = new Map(); // hash -> {name, created, uses, promoted}
+  }
+
+  async componentFor(item) {
+    if (!item.hash || !this.toShare.has(item.hash)) return null;
+    let comp = this.byHash.get(item.hash);
+    if (comp && comp.removed) comp = null;
+    let entry = this.report.get(item.hash);
+    if (!entry) {
+      if (!comp) comp = this.create(item);
+      entry = { name: comp.name, created: this.created.includes(comp), uses: 0, promoted: this.promote(item.hash, comp) };
+      this.report.set(item.hash, entry);
+    }
+    entry.uses++;
+    return comp;
+  }
+
+  create(item) {
+    const image = figma.createImage(item.png);
+    const comp = figma.createComponent();
+    comp.resize(item.pixel.width, item.pixel.height);
+    comp.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
+    const doc = this.docCounts.get(item.hash);
+    const old = this.rectsByHash.get(item.hash);
+    const names = [...(doc ? doc.names : []), ...(old ? old.names : [])];
+    comp.name = uniqueName(`Shared/${pickComponentName(names, item.hash)}`, this.takenNames);
+    comp.setPluginData('pixelHash', item.hash);
+    comp.setPluginData('autoShared', '1');
+    this.section.appendChild(comp);
+    this.byHash.set(item.hash, comp);
+    this.created.push(comp);
+    return comp;
+  }
+
+  /** Ảnh thường cùng hash ở các màn đã import -> instance. */
+  promote(hash, comp) {
+    const old = this.rectsByHash.get(hash);
+    if (!old) return 0;
+    let count = 0;
+    for (const rect of old.rects) {
+      if (rect.removed) continue;
+      try {
+        replaceWithInstance(rect, comp);
+        count++;
+      } catch (err) {
+        this.warn(rect.name, `Không đổi được ảnh cũ thành instance "${comp.name}": ${errorMessage(err)}`);
+      }
+    }
+    return count;
+  }
+
+  /** Xếp component mới vào section (dưới nội dung cũ) và co giãn section. */
+  finish() {
+    if (!this.created.length) return;
+    const placing = new Set(this.created);
+    const bottom = contentBottom(this.section.children.filter((c) => !placing.has(c)));
+    placeGrid(this.created, SECTION_PADDING, bottom === null ? SECTION_PADDING : bottom + GAP);
+    fitSection(this.section);
+  }
+
+  summary() {
+    return [...this.report.values()];
+  }
 }
 
 function applyCommon(node, item, ctx, fallbackBlend, { withEffects = true } = {}) {
@@ -272,12 +460,38 @@ async function buildLayer(item, frame, ctx) {
     return inst;
   }
 
+  if (item.text && ctx.fonts) {
+    try {
+      return await buildText(item, frame, ctx);
+    } catch (err) {
+      ctx.warnings.push({ name: item.path, message: `Không tạo được text (${errorMessage(err)}): chèn dạng ảnh` });
+    }
+  }
+
+  if (!item.png) throw new Error('Không có dữ liệu ảnh');
+  // Fill Opacity của Photoshop = opacity của fill (effect như shadow không bị mờ theo).
+  const fillOpacity = item.fillOpacity == null ? 1 : Math.max(0, Math.min(1, item.fillOpacity));
+
+  // Layer giống hệt pixel với layer ở màn khác (hoặc lặp trong file này) -> instance component dùng chung.
+  const shared = ctx.shared ? await ctx.shared.componentFor(item) : null;
+  if (shared) {
+    const inst = shared.createInstance();
+    frame.appendChild(inst);
+    sizeInstance(inst, shared, item.pixel.width, item.pixel.height);
+    inst.x = item.pixel.x;
+    inst.y = item.pixel.y;
+    applyCommon(inst, item, ctx, 'NORMAL');
+    setFillOpacity(inst, shared, fillOpacity);
+    inst.setPluginData('psdPath', item.path);
+    ctx.sharedUses++;
+    return inst;
+  }
+
   if (match && match.ambiguous) {
     ctx.warnings.push({ name: item.path, message: `Tên trùng phần cuối của nhiều component (${match.ambiguous.join(', ')}): chèn ảnh thường. Hãy đặt tên đầy đủ.` });
   } else if (item.marked) {
     ctx.warnings.push({ name: item.path, message: `Đánh dấu đỏ (component) nhưng không có component tên "${item.name}": chèn ảnh thường` });
   }
-  if (!item.png) throw new Error('Không có dữ liệu ảnh');
 
   const image = figma.createImage(item.png);
   const rect = figma.createRectangle();
@@ -285,13 +499,160 @@ async function buildLayer(item, frame, ctx) {
   rect.resize(item.pixel.width, item.pixel.height);
   rect.x = item.pixel.x;
   rect.y = item.pixel.y;
-  // Fill Opacity của Photoshop = opacity của fill (effect như shadow không bị mờ theo).
-  const fillOpacity = item.fillOpacity == null ? 1 : Math.max(0, Math.min(1, item.fillOpacity));
   rect.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL', opacity: fillOpacity }];
   applyCommon(rect, item, ctx, 'NORMAL');
-  if (item.matchable === false) rect.locked = true;
+  if (item.matchable === false) {
+    rect.locked = true;
+  } else {
+    // Để lần import sau nhận ra ảnh trùng, và để xuất Unity biết layer gốc.
+    if (item.hash) rect.setPluginData('pixelHash', item.hash);
+    rect.setPluginData('psdPath', item.path);
+  }
   ctx.images++;
   return rect;
+}
+
+// ---------------------------------------------------------------------------
+// Text layer PSD -> TEXT của Figma
+// ---------------------------------------------------------------------------
+/** Tên font PostScript trong PSD -> font có trên máy (đã load). Thiếu font -> font thay thế + cảnh báo. */
+class FontResolver {
+  constructor() {
+    this.index = null;
+    this.cache = new Map();
+    this.substituted = new Map();
+  }
+
+  resolve(psName) {
+    if (!this.cache.has(psName)) this.cache.set(psName, this.load(psName));
+    return this.cache.get(psName);
+  }
+
+  async load(psName) {
+    if (!this.index) this.index = buildFontIndex((await figma.listAvailableFontsAsync()).map((f) => f.fontName));
+    let m = matchFont(psName, this.index) || { font: FALLBACK_FONT, how: 'fallback' };
+    try {
+      await figma.loadFontAsync(m.font);
+    } catch (err) {
+      m = { font: FALLBACK_FONT, how: 'fallback' };
+      await figma.loadFontAsync(FALLBACK_FONT);
+    }
+    if (m.how !== 'exact') this.substituted.set(psName, m);
+    return m;
+  }
+
+  warnings() {
+    return [...this.substituted].map(([ps, m]) => ({
+      name: 'Font',
+      message: `"${ps}" không có trên máy → dùng ${m.font.family} ${m.font.style}${m.how === 'family' ? ' (cùng họ, khác kiểu)' : ''}. Cài font rồi import lại để đúng`,
+    }));
+  }
+}
+
+const STROKE_ALIGN = { outside: 'OUTSIDE', inside: 'INSIDE', center: 'CENTER' };
+const solidPaint = (c, opacity = 1) => ({ type: 'SOLID', color: { r: c.r, g: c.g, b: c.b }, opacity });
+const sameColor = (a, b) => a.r === b.r && a.g === b.g && a.b === b.b;
+const lineHeightOf = (run) => (run.leading ? { unit: 'PIXELS', value: run.leading } : { unit: 'AUTO' });
+const letterSpacingOf = (run) => ({ unit: 'PERCENT', value: run.tracking / 10 }); // Photoshop: 1/1000 em
+const decorationOf = (run) => (run.underline ? 'UNDERLINE' : run.strikethrough ? 'STRIKETHROUGH' : 'NONE');
+
+/**
+ * Đặt text sao cho vùng mực chữ (absoluteRenderBounds) trùng vùng pixel của layer PSD,
+ * không phụ thuộc ascent/descent của font. Đúng font + 1 kiểu chữ mà cao lệch nhiều -> chỉnh cỡ chữ
+ * (PSD có độ phân giải khác 72 ppi làm cỡ chữ đọc ra bị sai tỉ lệ).
+ */
+function fitInk(node, item, frame, align, exactFont, ctx) {
+  const p = item.pixel;
+  const target = { x: frame.absoluteTransform[0][2] + p.x, y: frame.absoluteTransform[1][2] + p.y, w: p.width, h: p.height };
+  let r = node.absoluteRenderBounds;
+  // Chỉ tin render bounds khi nó là khung mực chữ (nhỏ hơn khung text), không phải khung text.
+  if (!r || !r.width || !r.height || r.height >= node.height * 0.98) {
+    node.x = p.x + (p.width - node.width) / 2;
+    node.y = p.y + (p.height - node.height) / 2;
+    return;
+  }
+  if (exactFont) {
+    const ratio = target.h / r.height;
+    if (ratio < 0.85 || ratio > 1.15) {
+      node.fontSize = Math.round(node.fontSize * ratio * 100) / 100;
+      if (node.lineHeight.unit === 'PIXELS') node.lineHeight = { unit: 'PIXELS', value: node.lineHeight.value * ratio };
+      ctx.warnings.push({ name: item.path, message: `Cỡ chữ chỉnh ×${ratio.toFixed(2)} cho khớp ảnh PSD` });
+      r = node.absoluteRenderBounds || r;
+    }
+  }
+  const dx =
+    align === 'CENTER'
+      ? target.x + target.w / 2 - (r.x + r.width / 2)
+      : align === 'RIGHT'
+        ? target.x + target.w - (r.x + r.width)
+        : target.x - r.x;
+  node.x += dx;
+  node.y += target.y + target.h / 2 - (r.y + r.height / 2);
+}
+
+async function buildText(item, frame, ctx) {
+  const t = item.text;
+  const fonts = new Map();
+  for (const run of t.runs) if (!fonts.has(run.font)) fonts.set(run.font, await ctx.fonts.resolve(run.font));
+  const base = t.runs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
+  const fillOpacity = item.fillOpacity == null ? 1 : Math.max(0, Math.min(1, item.fillOpacity));
+
+  const node = figma.createText();
+  frame.appendChild(node);
+  try {
+    node.fontName = fonts.get(base.font).font;
+    node.characters = t.characters;
+    node.fontSize = Math.max(1, base.size);
+    node.fills = [solidPaint(base.color, fillOpacity)];
+    node.lineHeight = lineHeightOf(base);
+    node.letterSpacing = letterSpacingOf(base);
+    node.textDecoration = decorationOf(base);
+    for (const run of t.runs) {
+      if (run === base) continue;
+      const { start, end } = run;
+      if (run.font !== base.font) node.setRangeFontName(start, end, fonts.get(run.font).font);
+      if (run.size !== base.size) node.setRangeFontSize(start, end, Math.max(1, run.size));
+      if (!sameColor(run.color, base.color)) node.setRangeFills(start, end, [solidPaint(run.color, fillOpacity)]);
+      if (run.leading !== base.leading) node.setRangeLineHeight(start, end, lineHeightOf(run));
+      if (run.tracking !== base.tracking) node.setRangeLetterSpacing(start, end, letterSpacingOf(run));
+      if (decorationOf(run) !== decorationOf(base)) node.setRangeTextDecoration(start, end, decorationOf(run));
+    }
+    for (const run of t.runs) {
+      if (run.caps === 'ORIGINAL') continue;
+      try {
+        node.setRangeTextCase(run.start, run.end, run.caps);
+      } catch (err) {
+        ctx.warnings.push({ name: item.path, message: `Font không hỗ trợ ${run.caps}: giữ chữ gốc` });
+      }
+    }
+    node.textAlignHorizontal = t.align;
+    if (t.box) {
+      node.resize(Math.max(1, t.box.width), Math.max(1, t.box.height));
+      node.textAutoResize = 'HEIGHT';
+      node.x = t.box.x;
+      node.y = t.box.y;
+    } else {
+      node.textAutoResize = 'WIDTH_AND_HEIGHT';
+      fitInk(node, item, frame, t.align, t.runs.length === 1 && fonts.get(base.font).how === 'exact', ctx);
+    }
+    // Stroke + effect sau khi canh vị trí (vùng mực chưa gồm viền / bóng).
+    if (t.stroke) {
+      node.strokes = [solidPaint(t.stroke.color, t.stroke.opacity)];
+      node.strokeWeight = Math.max(0.5, t.stroke.size);
+      try {
+        node.strokeAlign = STROKE_ALIGN[t.stroke.position] || 'OUTSIDE';
+      } catch (err) {
+        // bản Figma cũ: text chỉ có stroke giữa
+      }
+    }
+    applyCommon(node, item, ctx, 'NORMAL');
+    node.setPluginData('psdPath', item.path);
+  } catch (err) {
+    node.remove();
+    throw err;
+  }
+  ctx.texts++;
+  return node;
 }
 
 async function buildList(items, frame, ctx) {
@@ -320,10 +681,15 @@ async function buildGroup(item, frame, ctx) {
   return group;
 }
 
-async function handlePsd(doc) {
+async function handlePsd(doc, options = {}) {
+  const scan = await scanFile(doc.name);
   const ctx = {
-    index: buildIndex(await collectComponentEntries()),
+    index: buildIndex(scan.entries),
+    shared: null,
+    fonts: options.textAsText !== false ? new FontResolver() : null,
     instances: 0,
+    sharedUses: 0,
+    texts: 0,
     images: 0,
     groups: 0,
     matches: [],
@@ -332,6 +698,29 @@ async function handlePsd(doc) {
     done: 0,
     total: doc.layerCount || 0,
   };
+
+  if (options.autoShare !== false) {
+    // Layer đã khớp component theo tên thì không tính vào việc tìm trùng.
+    const docCounts = countHashes(doc.children, (item) => {
+      const m = matchComponent(item.name, ctx.index);
+      return Boolean(m && m.target);
+    });
+    const toShare = planShared(
+      docCounts,
+      (hash) => (scan.rectsByHash.get(hash) || { others: 0 }).others,
+      (hash) => scan.sharedByHash.has(hash),
+      { sameFile: options.sameFile !== false },
+    );
+    if (toShare.size) {
+      ctx.shared = new SharedLibrary({
+        toShare,
+        scan,
+        docCounts,
+        section: await getSharedSection(),
+        warn: (name, message) => ctx.warnings.push({ name, message }),
+      });
+    }
+  }
 
   const b = pageBounds();
   const frame = figma.createFrame();
@@ -346,13 +735,21 @@ async function handlePsd(doc) {
 
   if (doc.preview) {
     try {
-      await buildLayer(doc.preview, frame, ctx);
+      const preview = await buildLayer(doc.preview, frame, ctx);
+      preview.setPluginData('role', 'preview'); // xuất Unity bỏ qua layer này
       ctx.images--; // ảnh preview không tính vào thống kê
     } catch (err) {
       ctx.warnings.push({ name: '_PSD preview', message: errorMessage(err) });
     }
   }
   await buildList(doc.children, frame, ctx);
+
+  let shared = [];
+  if (ctx.shared) {
+    ctx.shared.finish();
+    shared = ctx.shared.summary();
+  }
+  if (ctx.fonts) ctx.warnings.unshift(...ctx.fonts.warnings());
 
   figma.currentPage.selection = [frame];
   figma.viewport.scrollAndZoomIntoView([frame]);
@@ -361,20 +758,59 @@ async function handlePsd(doc) {
     mode: 'psd',
     name: doc.name,
     instances: ctx.instances,
+    sharedUses: ctx.sharedUses,
+    texts: ctx.texts,
     images: ctx.images,
     groups: ctx.groups,
     matches: ctx.matches,
+    shared,
     warnings: ctx.warnings,
     errors: ctx.errors,
   });
-  figma.notify(`${doc.name}: ${ctx.instances} instance, ${ctx.images} ảnh, ${ctx.errors.length} lỗi`);
+  const newShared = shared.filter((s) => s.created).length;
+  figma.notify(
+    `${doc.name}: ${ctx.instances} instance, ${ctx.sharedUses} dùng chung (${newShared} component mới), ${ctx.texts} text, ${ctx.images} ảnh, ${ctx.errors.length} lỗi`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Luồng 3: frame -> JSON cho Unity
+// ---------------------------------------------------------------------------
+function postSelection() {
+  const names = figma.currentPage.selection.map((n) => n.name);
+  figma.ui.postMessage({ type: 'selection', count: names.length, names: names.slice(0, 5) });
+}
+figma.on('selectionchange', postSelection);
+figma.on('currentpagechange', postSelection);
+postSelection();
+
+/** Id ngẫu nhiên lưu trong file Figma: Unity phân biệt màn hình của các file Figma khác nhau. */
+function figmaFileId() {
+  let id = figma.root.getPluginData('fileId');
+  if (!id) {
+    id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    figma.root.setPluginData('fileId', id);
+  }
+  return id;
+}
+
+async function handleUnity(options = {}) {
+  const result = await exportUnity(figma.currentPage.selection, {
+    fileName: figma.root.name,
+    fileId: figmaFileId(),
+    textMode: options.textMode,
+    progress: (done, total, name) => figma.ui.postMessage({ type: 'progress', done, total, name }),
+  });
+  figma.ui.postMessage({ type: 'done', mode: 'unity', ...result });
+  figma.notify(`Unity: ${result.prefabCount} prefab, ${result.spriteCount} sprite, ${result.warnings.length} cảnh báo`);
 }
 
 // ---------------------------------------------------------------------------
 figma.ui.onmessage = async (msg) => {
   try {
     if (msg.type === 'upload') await handleUpload(msg.files);
-    else if (msg.type === 'psd') await handlePsd(msg.doc);
+    else if (msg.type === 'psd') await handlePsd(msg.doc, msg.options);
+    else if (msg.type === 'unity') await handleUnity(msg.options);
     else if (msg.type === 'close') figma.closePlugin();
   } catch (err) {
     figma.ui.postMessage({ type: 'fatal', message: errorMessage(err) });

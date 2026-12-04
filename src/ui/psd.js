@@ -2,6 +2,8 @@
 // Thuần JS: hàm encode (layer -> PNG bytes) được truyền vào, nên test được bằng Node.
 
 import { convertEffects } from './effects.js';
+import { psdText, textEffects } from './text.js';
+import { snakePath, isDefaultName, isAutoTextName } from '../common/naming.js';
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -45,11 +47,18 @@ function hasPixels(layer) {
 
 /**
  * @param {import('ag-psd').Psd} psd
- * @param {{ name: string, encode: (source: any) => Promise<any> | any, includePreview?: boolean }} options
+ * @param {{
+ *   name: string,
+ *   encode: (source: any) => Promise<any> | any,
+ *   hash?: (layer: any) => string | null,
+ *   includePreview?: boolean,
+ * }} options
+ *   hash: hash nội dung pixel của layer, dùng để tìm layer trùng giữa các file (bỏ qua text layer).
  */
-export async function psdToTree(psd, { name, encode, includePreview = true }) {
+export async function psdToTree(psd, { name, encode, hash, includePreview = true }) {
   const warnings = [];
   const counter = { layers: 0 };
+  const renamed = []; // [tên gốc, tên snake_case]
   const globalAngle = psd.imageResources && psd.imageResources.globalAngle;
 
   async function convertList(layers, parentPath) {
@@ -62,10 +71,33 @@ export async function psdToTree(psd, { name, encode, includePreview = true }) {
   }
 
   async function convert(layer, parentPath) {
-    const layerName = (layer.name || '').trim() || 'Layer';
+    // Quy tắc tên: snake_case. Tên mặc định của Photoshop -> báo cần đặt lại; tên khác -> tự đổi sang snake_case.
+    const originalName = (layer.name || '').trim();
+    const layerName = snakePath(originalName) || 'layer';
     const path = parentPath ? `${parentPath}/${layerName}` : layerName;
     const warn = (message) => warnings.push({ name: path, message });
+    if (!snakePath(originalName) || isDefaultName(originalName)) {
+      warn(`Tên mặc định "${originalName}": cần đặt lại tên (snake_case, vd btn_close)`);
+    } else if (layer.text && isAutoTextName(originalName, layer.text.text)) {
+      warn('Text layer đang lấy nội dung chữ làm tên: nên đặt tên riêng (vd txt_title)');
+    }
+    if (layerName !== originalName) renamed.push([originalName, layerName]);
     const fx = convertEffects(layer.effects, globalAngle);
+
+    // Text layer -> dữ liệu chữ (Figma dựng TEXT thật). Không đọc được thì chèn ảnh như layer thường.
+    let text = null;
+    if (layer.text && !layer.children) {
+      const tfx = textEffects(layer.effects);
+      const result = psdText(layer, tfx);
+      if (result.text) {
+        text = { ...result.text, stroke: tfx.stroke };
+        result.warnings.forEach(warn);
+        fx.unsupported = fx.unsupported.filter((label) => !tfx.handled.includes(label));
+      } else {
+        warn(`${result.reason}: text chèn dạng ảnh`);
+      }
+    }
+
     if (fx.unsupported.length) {
       warn(`Effect không chuyển được sang Figma: ${fx.unsupported.join(', ')}. Chạy photoshop/export-for-figma.jsx hoặc Flatten All Layer Effects trước`);
     }
@@ -113,6 +145,7 @@ export async function psdToTree(psd, { name, encode, includePreview = true }) {
     if (bounds.rotated) warn('Smart Object bị xoay/biến dạng: dùng khung bao, không giữ góc xoay');
 
     counter.layers++;
+    const isText = Boolean(layer.text);
     return {
       kind: 'layer',
       ...common,
@@ -122,11 +155,18 @@ export async function psdToTree(psd, { name, encode, includePreview = true }) {
       // Khung + ảnh pixel để chèn ảnh thường khi không khớp component.
       pixel: pixelBounds(layer),
       png: await encode(layer),
-      isText: Boolean(layer.text),
+      // Text không gộp thành component dùng chung (là chữ thật, hoặc ảnh chữ dễ trùng nhầm).
+      hash: hash && !isText ? hash(layer) : null,
+      isText,
+      text,
     };
   }
 
   const children = await convertList(psd.children, '');
+  if (renamed.length) {
+    const [from, to] = renamed[0];
+    warnings.unshift({ name: 'Tên layer', message: `${renamed.length} tên layer đổi sang snake_case (vd "${from}" → "${to}")` });
+  }
 
   let preview = null;
   if (includePreview && (psd.canvas || psd.imageData)) {

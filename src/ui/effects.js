@@ -3,10 +3,10 @@
 // Không chuyển được: Stroke, Bevel & Emboss, Satin, Color/Gradient/Pattern Overlay.
 
 const round = (n) => Math.round(n * 100) / 100 + 0; // + 0 để -0 thành 0
-const isOn = (fx) => Boolean(fx) && fx.enabled !== false;
-const asList = (v) => (Array.isArray(v) ? v : v ? [v] : []);
+export const isOn = (fx) => Boolean(fx) && fx.enabled !== false;
+export const asList = (v) => (Array.isArray(v) ? v : v ? [v] : []);
 
-function px(units, fallback = 0) {
+export function px(units, fallback = 0) {
   if (units == null) return fallback;
   if (typeof units === 'number') return units;
   return typeof units.value === 'number' ? units.value : fallback;

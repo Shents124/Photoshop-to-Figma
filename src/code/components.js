@@ -1,10 +1,9 @@
 // So khớp tên layer PSD với tên component. Thuần JS (không dùng `figma`) để test bằng Node.
+import { snakePath } from '../common/naming.js';
 
+/** So khớp theo snake_case: "Btn Close", "btnClose", "btn_close" là một. Giữ "/" của nhóm. */
 export function normalizeName(name) {
-  return String(name || '')
-    .trim()
-    .toLowerCase()
-    .replace(/\s*\/\s*/g, '/');
+  return snakePath(name);
 }
 
 export function lastSegment(name) {
