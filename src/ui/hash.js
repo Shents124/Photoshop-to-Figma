@@ -37,3 +37,41 @@ export function pixelHash(data, width, height) {
   h2 ^= h2 >>> 16;
   return `${width}x${height}-${hex(h1)}${hex(h2)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Ảnh thu nhỏ để so "trông giống nhau" dù khác kích thước (layer được scale to / nhỏ giữa các màn).
+
+export const THUMB_SIZE = 16;
+
+/**
+ * Co ảnh về THUMB_SIZE×THUMB_SIZE bằng trung bình vùng (premultiplied alpha: RGB của pixel trong suốt không ảnh hưởng).
+ * @param {ArrayLike<number>} data RGBA 8-bit
+ * @returns {string} hex, THUMB_SIZE² × 4 byte
+ */
+export function imageThumb(data, width, height, size = THUMB_SIZE) {
+  let out = '';
+  for (let ty = 0; ty < size; ty++) {
+    const y0 = Math.floor((ty * height) / size);
+    const y1 = Math.max(y0 + 1, Math.ceil(((ty + 1) * height) / size));
+    for (let tx = 0; tx < size; tx++) {
+      const x0 = Math.floor((tx * width) / size);
+      const x1 = Math.max(x0 + 1, Math.ceil(((tx + 1) * width) / size));
+      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * width + x) * 4;
+          const al = data[i + 3];
+          r += data[i] * al;
+          g += data[i + 1] * al;
+          b += data[i + 2] * al;
+          a += al;
+          n++;
+        }
+      }
+      for (const v of [r / (255 * n), g / (255 * n), b / (255 * n), a / n]) {
+        out += Math.round(v).toString(16).padStart(2, '0');
+      }
+    }
+  }
+  return out;
+}

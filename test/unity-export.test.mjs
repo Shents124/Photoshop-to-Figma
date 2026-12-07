@@ -21,6 +21,7 @@ const images = new Map([
   ['h-gear', new Uint8Array(readFileSync('Component/avatar_12.png'))],
   ['h-shine', new Uint8Array(readFileSync('Component/avatar_13.png'))],
   ['h-ok', new Uint8Array(readFileSync('Component/avatar_18.png'))],
+  ['h-demo', new Uint8Array(readFileSync('Component/avatar_6.png'))],
 ]);
 const BG = pngSize(images.get('h-bg'));
 const ICON = pngSize(images.get('h-icon'));
@@ -155,6 +156,11 @@ function screens() {
     ],
   );
   const shop = node('FRAME', { name: 'Shop', ax: 2000, ay: 0, width: 400, height: 300, pluginData: { psdSource: 'Shop_export' } }, [
+    // Dữ liệu mẫu: không xuất sang Unity
+    node('GROUP', { name: 'demo_list', ax: 2000, ay: 100, width: 100, height: 100 }, [
+      node('RECTANGLE', { name: 'demo_row_bg', ax: 2000, ay: 100, width: 100, height: 100, fills: imageFill('h-demo') }),
+    ]),
+    node('RECTANGLE', { name: 'Demo Avatar', ax: 2300, ay: 100, width: 50, height: 50, fills: imageFill('h-demo') }),
     instance(iconComp, { name: 'gem', ax: 2010, ay: 10, width: ICON.width, height: ICON.height }),
     instance(gearComp, { name: 'gear', ax: 2100, ay: 10, width: 50, height: 50 }),
     instance(okBtnComp, { name: 'ok', ax: 2200, ay: 10, width: 50, height: 50 }),
@@ -254,6 +260,11 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   assert.equal(buy.offsetMax.x - buy.offsetMin.x, 150, 'khác tỉ lệ -> đổi kích thước');
 
   assert.ok(result.warnings.some((w) => /gradient/.test(w.message)));
+  // demo_*: không có node, không có sprite, có cảnh báo tổng hợp
+  const allNodes = data.prefabs.flatMap((p) => p.nodes.map((n) => n.name));
+  assert.ok(!allNodes.some((n) => /demo/i.test(n)), 'không xuất layer demo');
+  assert.ok(!sprites.has('img_h-demo'), 'không xuất sprite demo');
+  assert.ok(result.warnings.some((w) => /2 layer demo_ không xuất/.test(w.message)));
   assert.equal(result.textCount, 2);
 });
 
@@ -264,6 +275,14 @@ test('exportUnity: chế độ Ảnh -> mọi text render thành sprite', async 
   const texts = data.prefabs.flatMap((p) => p.nodes).filter((n) => n.kind === 'text');
   assert.equal(texts.length, 0);
   assert.ok(result.warnings.some((w) => /3 text xuất dạng ảnh/.test(w.message)));
+});
+
+test('exportUnity: frame được chọn tên demo_* -> bỏ qua', async () => {
+  const demoFrame = node('FRAME', { name: 'demo_screen', ax: 0, ay: 0, width: 10, height: 10 }, []);
+  await assert.rejects(exportUnity([demoFrame], { fileName: 'x' }), /demo_/);
+  const result = await exportUnity([demoFrame, ...screens()], { fileName: 'x' });
+  assert.ok(result.warnings.some((w) => w.node === 'demo_screen' && /demo_/.test(w.message)));
+  assert.ok(!JSON.parse(result.json).prefabs.some((p) => p.name === 'demo_screen'));
 });
 
 test('exportUnity: không chọn frame -> lỗi rõ ràng', async () => {

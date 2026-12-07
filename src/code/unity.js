@@ -23,6 +23,7 @@ import {
   lineHeightPx,
   letterSpacingPercent,
 } from './unity-layout.js';
+import { isDemoName } from '../common/naming.js';
 
 /** Cách xuất TEXT: chữ TextMeshPro, chữ Legacy (UnityEngine.UI.Text) hoặc render thành ảnh. */
 export const TEXT_MODES = ['tmp', 'legacy', 'image'];
@@ -119,6 +120,7 @@ class Exporter {
     this.progress = progress || (() => {});
     this.textMode = TEXT_MODES.includes(textMode) ? textMode : 'tmp';
     this.textNodes = 0;
+    this.demoSkipped = [];
     this.sprites = new Map(); // key -> {key, path, bytes}
     this.pathOwners = new Map();
     this.prefabPaths = new Map();
@@ -314,6 +316,11 @@ class Exporter {
   // ---------------------------------------------------------------- node
   async convert(node, parent, parentBox, nodes, folder) {
     if (node.name === PREVIEW_NAME || ('getPluginData' in node && node.getPluginData('role') === 'preview')) return;
+    // Layer demo_* (dữ liệu mẫu): bỏ cả layer lẫn layer con, không tạo GameObject / sprite.
+    if (isDemoName(node.name)) {
+      this.demoSkipped.push(node.name);
+      return;
+    }
     if (node.type === 'SLICE') return;
     try {
       if ('blendMode' in node && node.blendMode !== 'NORMAL' && node.blendMode !== 'PASS_THROUGH') {
@@ -549,6 +556,10 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
 
   const ex = new Exporter(progress, textMode);
   ex.fileId = fileId || 'local';
+  const demoRoots = roots.filter((r) => isDemoName(r.name));
+  for (const r of demoRoots) ex.warn(r, 'Tên demo_*: không xuất sang Unity');
+  roots.splice(0, roots.length, ...roots.filter((r) => !isDemoName(r.name)));
+  if (!roots.length) throw new Error('Các frame đã chọn đều có tên demo_*: không có gì để xuất sang Unity');
   for (let i = 0; i < roots.length; i++) {
     const root = roots[i];
     if (progress) progress(i, roots.length, root.name);
@@ -561,6 +572,9 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
   }
   if (ex.textCount) {
     ex.warn('Text', `${ex.textCount} text xuất dạng ảnh${ex.textMode === 'image' ? ' (đã chọn chế độ Ảnh)' : ''}`);
+  }
+  if (ex.demoSkipped.length) {
+    ex.warn('Demo', `${ex.demoSkipped.length} layer demo_ không xuất (vd "${ex.demoSkipped[0]}")`);
   }
 
   const data = {

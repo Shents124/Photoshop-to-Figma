@@ -121,10 +121,30 @@ test('hash pixel: có cho layer ảnh, không có cho text layer và preview', a
       { name: 'label', left: 0, top: 0, right: 1, bottom: 1, imageData: px, text: { text: 'OK' } },
     ],
   };
-  const tree = await psdToTree(psd, { name: 'x', encode: () => 'png', hash: (l) => `h-${l.name}` });
+  const tree = await psdToTree(psd, { name: 'x', encode: () => 'png', hash: (l) => `h-${l.name}`, thumb: (l) => `t-${l.name}` });
   assert.equal(tree.children[0].hash, 'h-img');
+  assert.equal(tree.children[0].thumb, 't-img');
   assert.equal(tree.children[1].hash, null);
+  assert.equal(tree.children[1].thumb, null);
   assert.equal(tree.preview.hash, undefined);
   const noHash = await psdToTree(psd, { name: 'x', encode: () => 'png' });
   assert.equal(noHash.children[0].hash, null);
+});
+
+test('layer demo_*: cờ demo cho chính nó và mọi layer con, không có hash dùng chung bị ảnh hưởng', async () => {
+  const px = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
+  const pic = (name) => ({ name, left: 0, top: 0, right: 1, bottom: 1, imageData: px });
+  const psd = {
+    width: 10,
+    height: 10,
+    children: [pic('bg'), { name: 'Demo List', children: [pic('row'), { name: 'inner', children: [pic('cell')] }] }, pic('demo_avatar')],
+  };
+  const tree = await psdToTree(psd, { name: 'x', encode: () => 'png' });
+  const [bg, list, avatar] = tree.children;
+  assert.equal(bg.demo, false);
+  assert.equal(list.name, 'demo_list');
+  assert.equal(list.demo, true);
+  assert.equal(list.children[0].demo, true);
+  assert.equal(list.children[1].children[0].demo, true);
+  assert.equal(avatar.demo, true);
 });

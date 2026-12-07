@@ -52,3 +52,12 @@ export function isAutoTextName(name, text) {
   const t = String(text || '').replace(/[\r\n\u0003]+/g, ' ').trim();
   return n.length > 0 && (n === t || (n.length >= 30 && t.indexOf(n) === 0));
 }
+
+/**
+ * Layer / group dùng để demo (dữ liệu mẫu, avatar mẫu…): tên bắt đầu bằng "demo_" hoặc đúng là "demo".
+ * Vẫn dựng trong Figma để xem bố cục, nhưng KHÔNG xuất sang Unity và không gộp thành component dùng chung.
+ */
+export function isDemoName(name) {
+  const parts = String(name || '').split('/');
+  return /^demo(_|$)/.test(snakeCase(parts[parts.length - 1]));
+}

@@ -1,6 +1,6 @@
 import { readPsd } from 'ag-psd';
 import { psdToTree } from './psd.js';
-import { pixelHash } from './hash.js';
+import { pixelHash, imageThumb } from './hash.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|svg)$/i;
 const PSD_EXT = /\.(psd|psb)$/i;
@@ -186,6 +186,13 @@ function hashLayer(layer) {
   return pixelHash(to8Bit(data.data), data.width, data.height);
 }
 
+/** Ảnh thu nhỏ của layer để so layer cùng tên mà khác kích thước. */
+function thumbLayer(layer) {
+  const data = layer.imageData;
+  if (!data || !data.width || !data.height) return null;
+  return imageThumb(to8Bit(data.data), data.width, data.height);
+}
+
 async function importPsds(input) {
   const picked = [...input.files].filter((f) => PSD_EXT.test(f.name)).sort(byPath);
   input.value = '';
@@ -207,7 +214,7 @@ async function importPsds(input) {
         useImageData: true,
       });
       progress(`Đang xuất ảnh layer của ${file.name}…`);
-      const doc = await psdToTree(psd, { name, encode: encodePng, hash: hashLayer });
+      const doc = await psdToTree(psd, { name, encode: encodePng, hash: hashLayer, thumb: thumbLayer });
       const done = waitForDone();
       const options = {
         autoShare: $('autoShare').checked,

@@ -6,7 +6,7 @@
 import { buildIndex, matchComponent } from './components.js';
 import { toFigmaBlendMode } from './blend.js';
 import { groupPathOf, gridPositions, contentBottom, fitBox } from './layout.js';
-import { countHashes, planShared, pickComponentName, uniqueName } from './shared.js';
+import { collectShareable, planShared, shareEntry, shareName, uniqueName } from './shared.js';
 import { buildFontIndex, matchFont, FALLBACK_FONT } from './fonts.js';
 import { exportUnity } from './unity.js';
 
@@ -227,36 +227,37 @@ function findHashedRects() {
 /**
  * Quét cả file một lần trước khi import:
  *  - entries      : component để so khớp theo tên layer (bỏ component tự tạo từ layer trùng)
- *  - sharedByHash : component dùng chung đã có, theo hash pixel
- *  - rectsByHash  : ảnh thường đã import trước đó, theo hash pixel
+ *  - components   : component dùng chung đã có (tên + hash + ảnh thu nhỏ)
+ *  - rects        : ảnh thường đã import trước đó (tên + hash + ảnh thu nhỏ)
  */
 async function scanFile(docName) {
   await figma.loadAllPagesAsync();
   const entries = [];
-  const sharedByHash = new Map();
+  const components = [];
   const takenNames = new Set();
   for (const n of figma.root.findAllWithCriteria({ types: ['COMPONENT', 'COMPONENT_SET'] })) {
     if (n.type === 'COMPONENT' && n.parent && n.parent.type === 'COMPONENT_SET') continue;
     takenNames.add(n.name.toLowerCase());
     const hash = n.type === 'COMPONENT' ? n.getPluginData('pixelHash') : '';
-    if (hash) sharedByHash.set(hash, n);
-    // Component tự tạo lấy tên từ layer ("bg", "icon"...) -> chỉ khớp theo pixel, không theo tên.
+    // shareName: tên gốc lúc tạo (component có thể bị designer đổi tên / chuyển nhóm sau đó).
+    const shared = hash ? shareEntry(n.getPluginData('shareName') || n.name, hash, n.getPluginData('thumb'), { node: n }) : null;
+    if (shared) components.push(shared);
+    // Component tự tạo lấy tên từ layer ("bg", "icon"...) -> chỉ khớp qua tên + hình, không khớp riêng theo tên.
     if (n.getPluginData('autoShared')) continue;
     const target = n.type === 'COMPONENT_SET' ? n.defaultVariant : n;
     if (target) entries.push({ name: n.name, target });
   }
 
-  const rectsByHash = new Map();
+  const rects = [];
   for (const r of findHashedRects()) {
-    const hash = r.getPluginData('pixelHash');
-    const entry = rectsByHash.get(hash) || { rects: [], names: [], others: 0 };
-    entry.rects.push(r);
-    entry.names.push(r.name);
     // Ảnh nằm trong frame của chính file PSD này (import lại bản mới) không tính là "trùng màn khác".
-    if (psdSourceOf(r) !== docName) entry.others++;
-    rectsByHash.set(hash, entry);
+    const entry = shareEntry(r.name, r.getPluginData('pixelHash'), r.getPluginData('thumb'), {
+      node: r,
+      other: psdSourceOf(r) !== docName,
+    });
+    if (entry) rects.push(entry);
   }
-  return { entries, sharedByHash, rectsByHash, takenNames };
+  return { entries, components, rects, takenNames };
 }
 
 // ---------------------------------------------------------------------------
@@ -310,64 +311,72 @@ function replaceWithInstance(rect, comp) {
   const fill = rect.fills[0];
   setFillOpacity(inst, comp, fill && fill.opacity);
   for (const key of rect.getPluginDataKeys()) {
-    if (key !== 'pixelHash') inst.setPluginData(key, rect.getPluginData(key));
+    if (key !== 'pixelHash' && key !== 'thumb') inst.setPluginData(key, rect.getPluginData(key));
   }
   inst.locked = rect.locked;
   rect.remove();
   return inst;
 }
 
-/** Tạo / lấy component dùng chung theo hash pixel, đổi ảnh cũ cùng hash thành instance. */
+/** Tạo / lấy component dùng chung cho từng nhóm (cùng tên + cùng hình), đổi ảnh cũ trong nhóm thành instance. */
 class SharedLibrary {
-  constructor({ toShare, scan, docCounts, section, warn }) {
+  constructor({ plan, takenNames, section, warn }) {
     this.warn = warn;
-    this.toShare = toShare;
-    this.byHash = scan.sharedByHash;
-    this.rectsByHash = scan.rectsByHash;
-    this.takenNames = scan.takenNames;
-    this.docCounts = docCounts;
+    this.byItem = plan.byItem;
+    this.takenNames = takenNames;
     this.section = section;
     this.created = [];
-    this.report = new Map(); // hash -> {name, created, uses, promoted}
+    this.report = []; // {name, created, uses, promoted}
   }
 
   async componentFor(item) {
-    if (!item.hash || !this.toShare.has(item.hash)) return null;
-    let comp = this.byHash.get(item.hash);
-    if (comp && comp.removed) comp = null;
-    let entry = this.report.get(item.hash);
-    if (!entry) {
-      if (!comp) comp = this.create(item);
-      entry = { name: comp.name, created: this.created.includes(comp), uses: 0, promoted: this.promote(item.hash, comp) };
-      this.report.set(item.hash, entry);
+    const c = this.byItem.get(item);
+    if (!c || c.failed) return null;
+    if (!c.comp) {
+      const existing = c.component && !c.component.node.removed ? c.component.node : null;
+      try {
+        c.comp = existing || this.create(c);
+      } catch (err) {
+        c.failed = true; // chèn ảnh thường thay vì mất layer
+        this.warn(item.path, `Không tạo được component dùng chung "${c.name}": ${errorMessage(err)}`);
+        return null;
+      }
+      c.entry = { name: c.comp.name, created: !existing, uses: 0, promoted: this.promote(c) };
+      this.report.push(c.entry);
     }
-    entry.uses++;
-    return comp;
+    c.entry.uses++;
+    return c.comp;
   }
 
-  create(item) {
-    const image = figma.createImage(item.png);
+  /** Component lấy ảnh lớn nhất trong nhóm (thu nhỏ thì không vỡ). */
+  create(c) {
+    const src = c.source;
+    let imageHash;
+    if (src.item) {
+      imageHash = figma.createImage(src.item.png).hash;
+    } else {
+      const fill = src.node.fills.find((p) => p.type === 'IMAGE');
+      imageHash = fill && fill.imageHash;
+    }
+    if (!imageHash) throw new Error(`Không lấy được ảnh cho component "${c.name}"`);
     const comp = figma.createComponent();
-    comp.resize(item.pixel.width, item.pixel.height);
-    comp.fills = [{ type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' }];
-    const doc = this.docCounts.get(item.hash);
-    const old = this.rectsByHash.get(item.hash);
-    const names = [...(doc ? doc.names : []), ...(old ? old.names : [])];
-    comp.name = uniqueName(`Shared/${pickComponentName(names, item.hash)}`, this.takenNames);
-    comp.setPluginData('pixelHash', item.hash);
+    comp.resize(src.width, src.height);
+    comp.fills = [{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }];
+    comp.name = uniqueName(`Shared/${c.name}`, this.takenNames); // cùng tên khác hình -> _2
+    comp.setPluginData('pixelHash', src.hash);
+    if (src.thumb) comp.setPluginData('thumb', src.thumb);
+    comp.setPluginData('shareName', c.name);
     comp.setPluginData('autoShared', '1');
     this.section.appendChild(comp);
-    this.byHash.set(item.hash, comp);
     this.created.push(comp);
     return comp;
   }
 
-  /** Ảnh thường cùng hash ở các màn đã import -> instance. */
-  promote(hash, comp) {
-    const old = this.rectsByHash.get(hash);
-    if (!old) return 0;
+  /** Ảnh thường cùng nhóm ở các màn đã import -> instance (giữ kích thước của từng ảnh). */
+  promote(c) {
+    const comp = c.comp;
     let count = 0;
-    for (const rect of old.rects) {
+    for (const { node: rect } of c.rects) {
       if (rect.removed) continue;
       try {
         replaceWithInstance(rect, comp);
@@ -472,7 +481,7 @@ async function buildLayer(item, frame, ctx) {
   // Fill Opacity của Photoshop = opacity của fill (effect như shadow không bị mờ theo).
   const fillOpacity = item.fillOpacity == null ? 1 : Math.max(0, Math.min(1, item.fillOpacity));
 
-  // Layer giống hệt pixel với layer ở màn khác (hoặc lặp trong file này) -> instance component dùng chung.
+  // Layer cùng tên + cùng hình (có thể khác kích thước) với layer ở màn khác (hoặc lặp trong file này) -> instance component dùng chung.
   const shared = ctx.shared ? await ctx.shared.componentFor(item) : null;
   if (shared) {
     const inst = shared.createInstance();
@@ -506,6 +515,7 @@ async function buildLayer(item, frame, ctx) {
   } else {
     // Để lần import sau nhận ra ảnh trùng, và để xuất Unity biết layer gốc.
     if (item.hash) rect.setPluginData('pixelHash', item.hash);
+    if (item.thumb) rect.setPluginData('thumb', item.thumb);
     rect.setPluginData('psdPath', item.path);
   }
   ctx.images++;
@@ -701,21 +711,18 @@ async function handlePsd(doc, options = {}) {
 
   if (options.autoShare !== false) {
     // Layer đã khớp component theo tên thì không tính vào việc tìm trùng.
-    const docCounts = countHashes(doc.children, (item) => {
+    const docEntries = collectShareable(doc.children, (item) => {
       const m = matchComponent(item.name, ctx.index);
       return Boolean(m && m.target);
     });
-    const toShare = planShared(
-      docCounts,
-      (hash) => (scan.rectsByHash.get(hash) || { others: 0 }).others,
-      (hash) => scan.sharedByHash.has(hash),
-      { sameFile: options.sameFile !== false },
-    );
-    if (toShare.size) {
+    const plan = planShared(docEntries, scan, { sameFile: options.sameFile !== false });
+    for (const e of plan.mismatches) {
+      ctx.warnings.push({ name: e.item.path, message: `Cùng tên "${e.name}" với ảnh dùng chung nhưng khác hình: không gộp. Nếu là ảnh khác, hãy đặt tên khác` });
+    }
+    if (plan.clusters.length) {
       ctx.shared = new SharedLibrary({
-        toShare,
-        scan,
-        docCounts,
+        plan,
+        takenNames: scan.takenNames,
         section: await getSharedSection(),
         warn: (name, message) => ctx.warnings.push({ name, message }),
       });

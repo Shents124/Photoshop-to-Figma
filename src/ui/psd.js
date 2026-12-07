@@ -3,7 +3,7 @@
 
 import { convertEffects } from './effects.js';
 import { psdText, textEffects } from './text.js';
-import { snakePath, isDefaultName, isAutoTextName } from '../common/naming.js';
+import { snakePath, isDefaultName, isAutoTextName, isDemoName } from '../common/naming.js';
 
 const round = (n) => Math.round(n * 100) / 100;
 
@@ -51,26 +51,28 @@ function hasPixels(layer) {
  *   name: string,
  *   encode: (source: any) => Promise<any> | any,
  *   hash?: (layer: any) => string | null,
+ *   thumb?: (layer: any) => string | null,
  *   includePreview?: boolean,
  * }} options
- *   hash: hash nội dung pixel của layer, dùng để tìm layer trùng giữa các file (bỏ qua text layer).
+ *   hash: hash nội dung pixel của layer (bỏ qua text layer).
+ *   thumb: ảnh thu nhỏ để so layer cùng tên trông giống nhau dù khác kích thước (bỏ qua text layer).
  */
-export async function psdToTree(psd, { name, encode, hash, includePreview = true }) {
+export async function psdToTree(psd, { name, encode, hash, thumb, includePreview = true }) {
   const warnings = [];
   const counter = { layers: 0 };
   const renamed = []; // [tên gốc, tên snake_case]
   const globalAngle = psd.imageResources && psd.imageResources.globalAngle;
 
-  async function convertList(layers, parentPath) {
+  async function convertList(layers, parentPath, parentDemo = false) {
     const out = [];
     for (const layer of layers || []) {
-      const node = await convert(layer, parentPath);
+      const node = await convert(layer, parentPath, parentDemo);
       if (node) out.push(node);
     }
     return out;
   }
 
-  async function convert(layer, parentPath) {
+  async function convert(layer, parentPath, parentDemo = false) {
     // Quy tắc tên: snake_case. Tên mặc định của Photoshop -> báo cần đặt lại; tên khác -> tự đổi sang snake_case.
     const originalName = (layer.name || '').trim();
     const layerName = snakePath(originalName) || 'layer';
@@ -82,6 +84,8 @@ export async function psdToTree(psd, { name, encode, hash, includePreview = true
       warn('Text layer đang lấy nội dung chữ làm tên: nên đặt tên riêng (vd txt_title)');
     }
     if (layerName !== originalName) renamed.push([originalName, layerName]);
+    // Layer demo_* (hoặc nằm trong group demo_*): vẫn dựng trong Figma, không gộp component dùng chung, không xuất Unity.
+    const demo = parentDemo || isDemoName(layerName);
     const fx = convertEffects(layer.effects, globalAngle);
 
     // Text layer -> dữ liệu chữ (Figma dựng TEXT thật). Không đọc được thì chèn ảnh như layer thường.
@@ -104,6 +108,7 @@ export async function psdToTree(psd, { name, encode, hash, includePreview = true
     const common = {
       name: layerName,
       path,
+      demo,
       visible: !layer.hidden,
       opacity: layer.opacity == null ? 1 : layer.opacity,
       blendMode: layer.blendMode,
@@ -119,7 +124,7 @@ export async function psdToTree(psd, { name, encode, hash, includePreview = true
       (layer.vectorMask && !layer.vectorMask.disable && !layer.vectorFill);
 
     if (layer.children) {
-      const children = await convertList(layer.children, path);
+      const children = await convertList(layer.children, path, demo);
       if (!children.length) {
         warn('Group rỗng, bỏ qua');
         return null;
@@ -157,6 +162,7 @@ export async function psdToTree(psd, { name, encode, hash, includePreview = true
       png: await encode(layer),
       // Text không gộp thành component dùng chung (là chữ thật, hoặc ảnh chữ dễ trùng nhầm).
       hash: hash && !isText ? hash(layer) : null,
+      thumb: thumb && !isText ? thumb(layer) : null,
       isText,
       text,
     };

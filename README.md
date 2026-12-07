@@ -84,6 +84,7 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 ### Bước 1 – Artist: chuẩn bị PSD
 1. **Đặt tên layer / group kiểu snake_case**: chữ thường không dấu, số, `_`. Ví dụ `btn_close`, `icon_gear_01`, `txt_title`.
    Không để tên mặc định như `Layer 1`, `Group 2`, `Shape 3`.
+   Phần chỉ để demo (danh sách mẫu, avatar mẫu…) đặt tên **`demo_*`**: vẫn thấy trong Figma nhưng không vào Unity.
 2. Layer là ảnh **đã có component trong Figma** (avatar, icon cắt sẵn): đặt tên **trùng tên component** và gắn **nhãn đỏ**
    (chuột phải vào layer → Red).
 3. Text cần đổi nội dung hoặc dịch: để là **text layer**, chỉ dùng effect đơn giản (1 stroke màu trơn, drop shadow).
@@ -99,7 +100,7 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 ### Bước 2 – Designer: dựng trong Figma
 1. *(Tuỳ chọn)* Tab **Ảnh → Component** → **Chọn thư mục…**: đưa ảnh cắt sẵn (avatar, icon…) vào Figma, mỗi ảnh thành một component.
 2. Tab **PSD → Figma** → **Chọn file PSD…** (chọn được nhiều file một lúc). Giữ nguyên 3 ô tick:
-   - *Layer giống hệt (pixel) với màn đã import → component dùng chung*
+   - *Layer cùng tên + cùng hình (được khác kích thước) với màn đã import → component dùng chung*
    - *Tính cả layer lặp lại trong cùng 1 file PSD*
    - *Text layer → chữ Figma*
 3. Đọc kết quả hiện trong plugin:
@@ -158,11 +159,12 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 | Text trong Figma là font Inter | Máy designer chưa có font đó → cài font, import lại PSD |
 | Text bị chèn dạng ảnh | Text xoay / warp / theo path, hoặc có effect phức tạp (bevel, gradient…) → xem cảnh báo trong plugin |
 | Instance component lệch kích thước | Layer component không phải Smart Object, hoặc còn Layer Style → chạy script Photoshop trước |
-| Layer giống nhau mà không thành component dùng chung | Phải giống **từng pixel**. Khác scale / khác viền 1px thì không gộp → dùng component + nhãn đỏ |
+| Layer giống nhau mà không thành component dùng chung | Phải **cùng tên** (snake_case, bỏ `copy N`) **và cùng hình** (khác kích thước được, tỉ lệ khung lệch ≤ 8%). Tên mặc định (`Layer 12`) không gộp → đặt tên. Kéo giãn lệch tỉ lệ → dùng component + nhãn đỏ |
 | Sprite nằm trong `_Unsorted/` | Component chưa có nhóm → đặt nhóm trong Figma (tên `nhom/ten` hoặc section), hoặc kéo sprite vào thư mục con |
 | Sprite có hậu tố `_2` | Trùng tên file với sprite của layer / component khác → đặt tên layer khác nhau |
 | Có prefab `Home_2` | Chọn 2 frame cùng tên khi xuất → xoá frame cũ trong Figma |
 | Object hoặc script bị mất sau khi import lại | Layer bị đổi tên hoặc bị xoá trong Figma / PSD |
+| Layer có trong Figma mà không có trong Unity | Tên (hoặc tên group cha) bắt đầu bằng `demo_` → layer demo, không xuất. Đổi tên nếu cần xuất |
 | Viền / bóng TMP mỏng hoặc gần hơn thiết kế | Padding của font asset nhỏ → tạo lại font asset với Padding lớn hơn, hoặc chỉnh material trong thư mục Material |
 | Chữ TMP hiện ô vuông | Font asset thiếu ký tự (tiếng Việt) → dùng font asset *Dynamic* hoặc thêm ký tự vào atlas |
 | Unity báo "chưa cài TextMeshPro" | Cài TMP (xem [Cài đặt](#4-package-unity)) hoặc chọn Legacy Text |
@@ -182,6 +184,16 @@ Tên layer đi thẳng thành tên node Figma, tên GameObject và tên file spr
   - **Script Photoshop**: đổi tên trong file `_export.psd`. Báo cáo liệt kê `tên cũ → tên mới`, tên mặc định và các tên trùng trong cùng group.
   - **Plugin khi đọc PSD**: áp dụng cả khi chưa chạy script; cảnh báo hiện trong plugin.
 - So khớp layer ↔ component cũng theo snake_case: `Btn Close`, `btnClose`, `btn_close` được coi là một.
+
+### Layer demo: `demo_*`
+Phần chỉ để demo trong PSD (dữ liệu mẫu, avatar mẫu, số liệu mẫu…): đặt tên layer / group bắt đầu bằng **`demo_`**
+(hoặc đúng là `demo`), vd `demo_list`, `demo_avatar`. `Demo Avatar` cũng được, vì tên tự đổi thành `demo_avatar`.
+- **Figma**: vẫn dựng bình thường để xem bố cục. Không bị gộp thành component dùng chung.
+- **Unity**: **không xuất**, kể cả toàn bộ layer con của group `demo_*`. Không tạo GameObject, không tạo sprite.
+  Plugin báo tổng số layer demo bị bỏ.
+- Layer đã có trong Unity mà sau đó đổi tên thành `demo_*` → lần import sau object đó bị xoá khỏi prefab.
+- Chọn frame có tên `demo_*` để xuất → frame đó bị bỏ qua.
+- Chỉ xét đầu tên: `btn_demo`, `demon_icon` **không** phải demo.
 
 ### Script Photoshop `export-for-figma.jsx`
 Script nhân bản file rồi lưu `<tên>_export.psd` + `<tên>_export_report.txt` cạnh file gốc (**file gốc không bị sửa**):
@@ -210,6 +222,7 @@ PSD không có clipping mask thì dùng script có sẵn của Photoshop cũng �
 | Việc | Lý do |
 |---|---|
 | Đặt tên **snake_case**, không để tên mặc định (`Layer 1`, `Group 2`…) | Thành tên GameObject / file sprite trong Unity |
+| Phần chỉ để demo (dữ liệu mẫu…) đặt tên **`demo_*`** | Vẫn thấy trong Figma nhưng không xuất sang Unity |
 | Đặt **tên layer = tên component** (`avatars/avatar_0` hoặc `avatar_0`) | Để plugin dùng lại component |
 | Ảnh là component nên đặt bằng **File → Place Embedded/Linked (Smart Object)** | Plugin lấy kích thước thật của ảnh, gồm cả viền trong suốt. Layer thường bị Photoshop cắt viền trong suốt → instance có thể lệch kích thước (plugin cảnh báo) |
 | Không để tên kiểu `avatar_0 copy 2` | Đuôi `copy 2` bị bỏ → trùng tên với layer gốc |
@@ -245,19 +258,30 @@ PSD không có clipping mask thì dùng script có sẵn của Photoshop cũng �
 - Kết quả hiện trong plugin: layer nào dùng component nào, component dùng chung nào được tạo, cảnh báo và lỗi.
 
 **Component dùng chung (page `Shared`)**: bật mặc định. Khi import file PSD thứ 2, 3…:
-- Mỗi layer ảnh được so **pixel** (hash nội dung, không phụ thuộc tên / vị trí) với các ảnh đã import từ **file PSD khác**.
-  Giống hệt thì:
-  - tạo component `Shared/<tên layer>` trên page **Shared** (section "Dùng chung (từ PSD)");
-  - layer mới thành instance;
+- Mỗi layer ảnh được so với các ảnh đã import từ **file PSD khác** theo hai điều kiện:
+  - **cùng tên layer**: so dạng snake_case, bỏ đuôi `copy N` (`btn_close copy` = `btn_close`);
+  - **cùng hình, được khác kích thước**: so ảnh thu nhỏ 16×16 và tỉ lệ khung (lệch ≤ 8%).
+    Icon 64px ở màn này và 80px ở màn kia vẫn gộp.
+
+  Đủ cả hai thì:
+  - tạo component `Shared/<tên layer>` trên page **Shared** (section "Dùng chung (từ PSD)").
+    Ảnh của component lấy **bản lớn nhất** trong nhóm, để thu nhỏ không bị vỡ;
+  - layer mới thành instance, scale về đúng kích thước của layer;
   - **ảnh cũ ở các màn trước cũng được đổi thành instance** (giữ vị trí, kích thước, opacity, effect, constraints).
-- Tuỳ chọn **"Tính cả layer lặp lại trong cùng 1 file"**: layer lặp ≥ 2 lần trong cùng PSD (nền ô item, icon lặp…) cũng thành component.
-- Lần import sau, layer giống component dùng chung đã có → dùng luôn instance đó.
-- Lý do so theo pixel chứ không theo tên: tên layer PSD hay trùng mà ảnh khác nhau.
-  Tên component lấy tên layer có nghĩa đầu tiên; nếu toàn tên mặc định (`Layer 12`) thì đặt `img_<hash>`.
-  Đổi tên component thoải mái, vì plugin nhận component theo pluginData `pixelHash`.
-- Không gộp: text layer, layer nhỏ hơn 64 px², layer đã khớp component theo tên.
+- Tuỳ chọn **"Tính cả layer lặp lại trong cùng 1 file"**: layer cùng tên + cùng hình lặp ≥ 2 lần trong cùng PSD (nền ô item, icon lặp…) cũng thành component.
+- Lần import sau, layer cùng tên + cùng hình với component dùng chung đã có → dùng luôn instance đó.
+- Vì sao vẫn so hình:
+  - Gộp sẽ **thay art ở màn cũ** bằng ảnh component. Hai popup cùng có layer `bg` nhưng khác hình thì không được thay nhau.
+  - Trường hợp này plugin không gộp và **cảnh báo** *"Cùng tên … nhưng khác hình"* (khi đã có component tên đó). Nếu đúng là ảnh khác thì đặt tên khác.
+  - Hai nhóm cùng tên khác hình cùng thành component → `Shared/<tên>_2`.
+- Cùng hình nhưng khác tên (`bg_slot` / `bg_panel` cùng là ô trắng) → không gộp, mỗi cái giữ vai trò riêng.
+- Kéo giãn lệch tỉ lệ (nút 200×80 thành 300×80) → không gộp. Instance giãn lệch tỉ lệ sẽ méo góc, nên trường hợp này dùng component + nhãn đỏ.
+- Đổi tên / chuyển nhóm component thoải mái: plugin nhận component theo pluginData `shareName` (tên lúc tạo) + `thumb` / `pixelHash`.
+- Không gộp: text layer, layer nhỏ hơn 64 px², layer tên mặc định (`Layer 12`, `Vector Smart Object`), layer `demo_*`,
+  layer đã khớp component theo tên.
 - **Import lại cùng file PSD** (cùng tên file) không bị coi là trùng với frame cũ của chính nó.
-- Chỉ ảnh **giống hệt từng pixel** mới gộp. Frame import từ bản plugin cũ (chưa có hash) không được so → import lại PSD đó một lần nếu cần.
+- Ảnh cũ ở màn trước được so theo **tên hiện tại** trong Figma: designer đổi tên ảnh đó thì nó không còn khớp.
+- Frame import từ bản plugin cũ chưa có ảnh thu nhỏ: chỉ gộp khi giống hệt pixel → import lại PSD đó một lần nếu cần.
 
 **Text → chữ Figma**: bật mặc định. Text layer PSD thành **TEXT** sửa được:
 - Giữ được: chữ, font, cỡ (đã nhân Free Transform), màu, căn lề, leading, tracking, All Caps / Small Caps, gạch chân / gạch ngang.
@@ -367,7 +391,7 @@ Ngoài ra:
 npm install
 npm run build      # sinh code.js + ui.html (đừng sửa tay 2 file này)
 npm run watch      # tự build lại khi sửa src/, rồi chạy lại plugin trong Figma
-npm test           # test: tên snake_case (cả bản JSX), PSD, text, hash / gộp component, xuất Unity (API figma giả lập)
+npm test           # test: tên snake_case (cả bản JSX), layer demo_, PSD, text, hash / gộp component, xuất Unity (API figma giả lập)
 npm run sample     # tạo lại samples/sample.psd từ Component/avatar_0.png, avatar_1.png
 FIGMA_UNITY_OUT=out.unity.json node --test test/unity-export.test.mjs   # sinh file JSON mẫu để thử importer Unity
 ```

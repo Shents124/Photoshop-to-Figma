@@ -48,6 +48,11 @@ test('tên mặc định của Photoshop -> cần đặt lại', () => {
   }
 });
 
+test('layer demo_* (không xuất Unity)', () => {
+  for (const n of ['demo', 'demo_avatar', 'Demo Avatar', 'DEMO_list', 'demoList', 'group/demo_item']) assert.equal(js.isDemoName(n), true, n);
+  for (const n of ['demon_icon', 'btn_demo', 'demonstration', 'demo/item', '']) assert.equal(js.isDemoName(n), false, n);
+});
+
 test('text layer lấy nội dung chữ làm tên', () => {
   assert.equal(js.isAutoTextName('PLAY', 'PLAY'), true);
   assert.equal(js.isAutoTextName('Gold: 100', 'Gold:\r100'.replace('\r', ' ')), true);
