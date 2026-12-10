@@ -61,3 +61,14 @@ export function isDemoName(name) {
   const parts = String(name || '').split('/');
   return /^demo(_|$)/.test(snakeCase(parts[parts.length - 1]));
 }
+
+/** Frame gốc chứa ảnh dùng chung: "Common", "common", "COMMON". */
+export function isCommonName(name) {
+  return snakeCase(name) === 'common';
+}
+
+/** Text được xuất sang Unity: tên txt_* (vd "txt_score", "Txt Score"); text khác bỏ qua. */
+export function isTxtName(name) {
+  const parts = String(name || '').split('/');
+  return /^txt(_|$)/.test(snakeCase(parts[parts.length - 1]));
+}

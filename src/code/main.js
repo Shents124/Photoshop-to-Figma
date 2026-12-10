@@ -6,9 +6,10 @@
 import { buildIndex, matchComponent } from './components.js';
 import { toFigmaBlendMode } from './blend.js';
 import { groupPathOf, gridPositions, contentBottom, fitBox } from './layout.js';
-import { collectShareable, planShared, shareEntry, shareName, uniqueName } from './shared.js';
+import { collectShareable, planShared, shareEntry, uniqueName } from './shared.js';
 import { buildFontIndex, matchFont, FALLBACK_FONT } from './fonts.js';
 import { exportUnity } from './unity.js';
+import { resolveUnits, isCommonRoot } from './figma-structure.js';
 
 const GAP = 40;
 const MAX_ROW_WIDTH = 2000;
@@ -261,32 +262,69 @@ async function scanFile(docName) {
 }
 
 // ---------------------------------------------------------------------------
-// Component dùng chung: page "Shared", section "Dùng chung (từ PSD)"
+// Component dùng chung: frame "Common" > "_Unsorted" (designer kéo sang Common/Btn, Common/Icon… để chọn thư mục sprite)
 // ---------------------------------------------------------------------------
-const SHARED_PAGE_NAME = 'Shared';
 const SHARED_SECTION_KEY = '__psd_shared__';
+const UNSORTED_NAME = '_Unsorted';
 
-async function getSharedSection() {
-  const pages = figma.root.children;
-  let page = pages.find((p) => p.getPluginData('role') === 'shared') || pages.find((p) => p.name === SHARED_PAGE_NAME);
-  if (!page) {
-    page = figma.createPage();
-    page.name = SHARED_PAGE_NAME;
+/** Frame Common trên mọi page (đã loadAllPagesAsync trong scanFile). */
+function findCommonFrames() {
+  const out = [];
+  for (const page of figma.root.children) {
+    const visit = (n) => {
+      if (n.type === 'SECTION') n.children.forEach(visit);
+      else if (isCommonRoot(n)) out.push(n);
+    };
+    page.children.forEach(visit);
   }
-  page.setPluginData('role', 'shared');
-  await page.loadAsync();
+  // Frame do plugin tạo lên đầu, rồi frame ở page hiện tại.
+  const rank = (f) => (f.getPluginData('role') === 'common' ? 0 : 2) + (pageOf(f) === figma.currentPage ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b));
+}
 
-  let section = page.findChild((n) => n.type === 'SECTION' && n.getPluginData('groupPath') === SHARED_SECTION_KEY);
-  if (!section) {
-    const b = pageBounds(null, page);
-    section = figma.createSection();
-    page.appendChild(section);
-    section.name = 'Dùng chung (từ PSD)';
-    section.setPluginData('groupPath', SHARED_SECTION_KEY);
-    section.x = b ? b.minX : 0;
-    section.y = b ? b.maxY + SECTION_GAP : 0;
+function pageOf(node) {
+  let n = node;
+  while (n && n.type !== 'PAGE') n = n.parent;
+  return n;
+}
+
+async function getCommonUnsorted() {
+  let common = findCommonFrames()[0];
+  if (!common) {
+    const b = pageBounds();
+    common = figma.createFrame();
+    figma.currentPage.appendChild(common);
+    common.name = 'Common';
+    common.fills = [];
+    common.clipsContent = false;
+    common.x = b ? b.minX : 0;
+    common.y = b ? b.maxY + SECTION_GAP : 0;
   }
-  return section;
+  common.setPluginData('role', 'common');
+  const page = pageOf(common);
+  if (page) await page.loadAsync();
+
+  let unsorted =
+    common.findChild((n) => n.type === 'FRAME' && n.getPluginData('groupPath') === SHARED_SECTION_KEY) ||
+    common.findChild((n) => n.type === 'FRAME' && n.name.toLowerCase() === UNSORTED_NAME.toLowerCase());
+  if (!unsorted) {
+    unsorted = figma.createFrame();
+    const bottom = contentBottom(common.children);
+    common.appendChild(unsorted);
+    unsorted.name = UNSORTED_NAME;
+    unsorted.fills = [];
+    unsorted.clipsContent = false;
+    unsorted.setPluginData('groupPath', SHARED_SECTION_KEY);
+    unsorted.x = SECTION_PADDING;
+    unsorted.y = bottom === null ? SECTION_PADDING : bottom + GAP;
+  }
+  return unsorted;
+}
+
+/** Co giãn frame theo nội dung bên trong (giống section). */
+function fitFrame(frame) {
+  const box = fitBox(frame.children, SECTION_PADDING);
+  frame.resizeWithoutConstraints(box.width, box.height);
 }
 
 function setFillOpacity(inst, comp, opacity) {
@@ -320,11 +358,11 @@ function replaceWithInstance(rect, comp) {
 
 /** Tạo / lấy component dùng chung cho từng nhóm (cùng tên + cùng hình), đổi ảnh cũ trong nhóm thành instance. */
 class SharedLibrary {
-  constructor({ plan, takenNames, section, warn }) {
+  constructor({ plan, takenNames, folder, warn }) {
     this.warn = warn;
     this.byItem = plan.byItem;
     this.takenNames = takenNames;
-    this.section = section;
+    this.folder = folder; // frame Common/_Unsorted
     this.created = [];
     this.report = []; // {name, created, uses, promoted}
   }
@@ -362,12 +400,12 @@ class SharedLibrary {
     const comp = figma.createComponent();
     comp.resize(src.width, src.height);
     comp.fills = [{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }];
-    comp.name = uniqueName(`Shared/${c.name}`, this.takenNames); // cùng tên khác hình -> _2
+    comp.name = uniqueName(c.name, this.takenNames); // cùng tên khác hình -> _2
     comp.setPluginData('pixelHash', src.hash);
     if (src.thumb) comp.setPluginData('thumb', src.thumb);
     comp.setPluginData('shareName', c.name);
     comp.setPluginData('autoShared', '1');
-    this.section.appendChild(comp);
+    this.folder.appendChild(comp);
     this.created.push(comp);
     return comp;
   }
@@ -388,13 +426,14 @@ class SharedLibrary {
     return count;
   }
 
-  /** Xếp component mới vào section (dưới nội dung cũ) và co giãn section. */
+  /** Xếp component mới vào Common/_Unsorted (dưới nội dung cũ), co giãn _Unsorted rồi Common. */
   finish() {
     if (!this.created.length) return;
     const placing = new Set(this.created);
-    const bottom = contentBottom(this.section.children.filter((c) => !placing.has(c)));
+    const bottom = contentBottom(this.folder.children.filter((c) => !placing.has(c)));
     placeGrid(this.created, SECTION_PADDING, bottom === null ? SECTION_PADDING : bottom + GAP);
-    fitSection(this.section);
+    fitFrame(this.folder);
+    if (this.folder.parent && this.folder.parent.type === 'FRAME') fitFrame(this.folder.parent);
   }
 
   summary() {
@@ -723,7 +762,7 @@ async function handlePsd(doc, options = {}) {
       ctx.shared = new SharedLibrary({
         plan,
         takenNames: scan.takenNames,
-        section: await getSharedSection(),
+        folder: await getCommonUnsorted(),
         warn: (name, message) => ctx.warnings.push({ name, message }),
       });
     }
@@ -783,9 +822,19 @@ async function handlePsd(doc, options = {}) {
 // ---------------------------------------------------------------------------
 // Luồng 3: frame -> JSON cho Unity
 // ---------------------------------------------------------------------------
+/** Phần đang chọn sẽ xuất thành gì (prefab nào / sprite dùng chung), để designer thấy trước khi xuất Unity. */
 function postSelection() {
-  const names = figma.currentPage.selection.map((n) => n.name);
-  figma.ui.postMessage({ type: 'selection', count: names.length, names: names.slice(0, 5) });
+  const selection = figma.currentPage.selection;
+  const names = selection.map((n) => n.name);
+  const { units } = resolveUnits(selection);
+  const labels = units.map((u) =>
+    u.kind === 'common'
+      ? `${u.node.name} → sprite dùng chung`
+      : u.kind === 'screen'
+        ? `▣ ${u.folder ? `${u.folder}/` : ''}${u.node.name}`
+        : `◇ ${u.node.name}`,
+  );
+  figma.ui.postMessage({ type: 'selection', count: names.length, names: names.slice(0, 5), units: labels.slice(0, 8), unitCount: labels.length });
 }
 figma.on('selectionchange', postSelection);
 figma.on('currentpagechange', postSelection);
@@ -802,7 +851,9 @@ function figmaFileId() {
 }
 
 async function handleUnity(options = {}) {
+  await figma.loadAllPagesAsync(); // ảnh Common có thể nằm ở page khác
   const result = await exportUnity(figma.currentPage.selection, {
+    commonFrames: findCommonFrames(),
     fileName: figma.root.name,
     fileId: figmaFileId(),
     textMode: options.textMode,

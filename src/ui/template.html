@@ -27,7 +27,7 @@
   .check { display: flex; gap: 6px; align-items: flex-start; font-weight: normal; margin-bottom: 6px; }
   .check input { margin: 2px 0 0; }
   .sub { margin-left: 20px; }
-  #selection { font-weight: 600; margin-bottom: 10px; }
+  #selection { font-weight: 600; margin-bottom: 10px; white-space: pre-line; }
   .radios { display: flex; gap: 12px; margin-bottom: 4px; }
 </style>
 
@@ -62,8 +62,10 @@
 </div>
 
 <div class="panel" id="panel-unity">
-  <p class="hint">Chọn frame (màn hình), component hoặc section trên canvas rồi bấm Xuất. Mở file <b>.unity.json</b> trong Unity:
-    <b>Tools → Figma → Unity</b> để dựng prefab uGUI. Component dùng chung → sprite / prefab dùng chung.</p>
+  <p class="hint">Chọn frame trên canvas rồi bấm Xuất. Mở file <b>.unity.json</b> trong Unity: <b>Tools → Figma → Unity</b>.<br>
+    • Frame chỉ chứa frame con (vd <b>Leaderboard</b>) = thư mục, mỗi frame con = 1 prefab. Frame khác = 1 prefab.<br>
+    • Frame <b>Common</b>: sprite dùng chung (frame con = thư mục). Layer cùng tên ở màn khác dùng lại sprite này.<br>
+    • Chỉ text tên <b>txt_*</b> được xuất, text khác bỏ qua. Layer <b>demo_*</b> không xuất.</p>
   <div id="selection">Chưa chọn gì</div>
   <label>Text trong Unity</label>
   <div class="radios">

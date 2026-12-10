@@ -47,9 +47,16 @@ onmessage = (event) => {
   if (msg.type === 'progress') {
     progress(`Đang xử lý ${Math.min(msg.done + 1, msg.total)}/${msg.total}: ${msg.name}`);
   } else if (msg.type === 'selection') {
-    $('selection').textContent = msg.count
+    const picked = msg.count
       ? `Đã chọn ${msg.count}: ${msg.names.join(', ')}${msg.count > msg.names.length ? '…' : ''}`
       : 'Chưa chọn gì';
+    // Xuất Unity: phần đang chọn sẽ thành prefab / sprite dùng chung nào
+    const units = msg.unitCount
+      ? `\nSẽ xuất: ${msg.units.join(' · ')}${msg.unitCount > msg.units.length ? ` … (${msg.unitCount})` : ''}`
+      : msg.count
+        ? '\nKhông có gì để xuất sang Unity (chọn frame màn hình / thư mục / Common)'
+        : '';
+    $('selection').textContent = picked + units;
   } else if (msg.type === 'done' && pending) {
     pending.resolve(msg);
     pending = null;

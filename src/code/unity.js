@@ -1,7 +1,13 @@
 // Frame Figma -> JSON cho Unity (unity/com.zbase.figma-to-unity dựng prefab uGUI từ file này).
 //
-// Ánh xạ:
-//  - Frame/Component được chọn -> prefab (màn hình: Prefabs/Screens, component: Prefabs/Components)
+// Cấu trúc file (src/code/figma-structure.js):
+//  - Frame "Common"             -> sprite dùng chung (frame con = thư mục con), layer cùng tên ở màn khác dùng lại sprite này
+//  - Frame gốc chỉ chứa frame   -> thư mục; mỗi frame con = 1 prefab <Gốc>/<Con>
+//  - Frame gốc khác             -> prefab <Tên>
+//  - Component phức tạp         -> prefab Components/<tên>
+//  - Text: chỉ text tên txt_* được xuất, text khác bỏ qua
+//
+// Ánh xạ trong prefab:
 //  - Group / Frame con          -> GameObject rỗng (Frame có nền -> Image, clip -> RectMask2D)
 //  - Ảnh thường                 -> Image, sprite = ảnh gốc trong Figma (không render lại, không mất chất lượng)
 //  - Instance của component 1 ảnh (ảnh -> component, component dùng chung từ PSD) -> Image dùng chung 1 sprite
@@ -23,7 +29,9 @@ import {
   lineHeightPx,
   letterSpacingPercent,
 } from './unity-layout.js';
-import { isDemoName } from '../common/naming.js';
+import { isDemoName, isTxtName } from '../common/naming.js';
+import { shareName, ASPECT_TOLERANCE } from './shared.js';
+import { resolveUnits, buildCommonIndex, commonDirOf, isCommonRoot, rootOf } from './figma-structure.js';
 
 /** Cách xuất TEXT: chữ TextMeshPro, chữ Legacy (UnityEngine.UI.Text) hoặc render thành ảnh. */
 export const TEXT_MODES = ['tmp', 'legacy', 'image'];
@@ -121,6 +129,10 @@ class Exporter {
     this.textMode = TEXT_MODES.includes(textMode) ? textMode : 'tmp';
     this.textNodes = 0;
     this.demoSkipped = [];
+    this.textSkipped = [];
+    this.common = buildCommonIndex([]);
+    this.commonSprites = new Map(); // id node trong Common -> key sprite
+    this.commonUses = 0;
     this.sprites = new Map(); // key -> {key, path, bytes}
     this.pathOwners = new Map();
     this.prefabPaths = new Map();
@@ -191,6 +203,9 @@ class Exporter {
       .map((p) => p.trim())
       .filter(Boolean);
     if (parts.length > 1 && parts[0].toLowerCase() === 'shared') parts = parts.slice(1);
+    // Component nằm trong frame Common: thư mục = các frame giữa Common và component.
+    const dir = commonDirOf(comp.parent && comp.parent.type === 'COMPONENT_SET' ? comp.parent : comp);
+    if (dir) return assetPath([...dir, ...parts].join('/'));
     if (parts.length === 1) {
       const groups = [];
       for (let n = comp.parent; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) {
@@ -224,14 +239,96 @@ class Exporter {
     return key;
   }
 
-  async screenPrefab(node) {
+  /** Prefab màn hình: <thư mục>/<tên frame>, sprite riêng của màn nằm trong thư mục cùng đường dẫn. */
+  async screenPrefab(node, folder = '') {
     // Frame dựng từ PSD: id theo tên file PSD -> import lại PSD (frame mới) vẫn cập nhật đúng prefab cũ trong Unity.
     const source = 'getPluginData' in node ? node.getPluginData('psdSource') : '';
     const key = `screen_${this.fileId}_${source ? `psd:${source}` : node.id}`;
-    const path = this.uniquePrefabPath(`Screens/${assetPath(node.name)}`, key);
-    this.prefabs.push(
-      await this.buildPrefab(node, { key, name: node.name, kind: 'screen', path, folder: `Screens/${assetPath(node.name)}` }),
-    );
+    const rel = assetPath(folder ? `${folder}/${node.name}` : node.name);
+    const path = this.uniquePrefabPath(rel, key);
+    this.prefabs.push(await this.buildPrefab(node, { key, name: node.name, kind: 'screen', path, folder: rel }));
+  }
+
+  // ---------------------------------------------------------------- Common
+  /** Ảnh nằm trong Common -> sprite dùng chung (đường dẫn theo thư mục Common, slot theo tên để đổi thư mục vẫn tìm lại được). */
+  async commonSprite(entry) {
+    const n = entry.node;
+    if (this.commonSprites.has(n.id)) return this.commonSprites.get(n.id);
+    const main = n.type === 'COMPONENT_SET' ? n.defaultVariant || n.children[0] : n.type === 'INSTANCE' ? await n.getMainComponentAsync() : n;
+    const slot = main && main.type === 'COMPONENT' ? this.componentId(main) : `common_${this.fileId}_${entry.name || n.id}`;
+    const target = { slot, shared: true };
+    const path = assetPath(entry.path);
+    let sprite;
+    if (main && isPlainImage(main) && (await this.imageFits(main))) {
+      sprite = await this.imageSprite(singleImageFill(main).imageHash, path, target);
+    } else {
+      sprite = await this.rasterSprite(n.type === 'COMPONENT_SET' ? main : n, path, target);
+    }
+    this.commonSprites.set(n.id, sprite);
+    return sprite;
+  }
+
+  /** Ảnh trong Figma cùng tỉ lệ với khung (không bị cắt bởi FILL). */
+  async imageFits(node) {
+    const image = figma.getImageByHash(singleImageFill(node).imageHash);
+    if (!image) return true;
+    const size = await image.getSizeAsync();
+    return Math.abs(size.width / size.height - node.width / node.height) <= 0.01;
+  }
+
+  /** Layer lá cùng tên với ảnh trong Common -> entry (dùng lại sprite dùng chung). */
+  async commonFor(node) {
+    if (!this.common.index.size || CONTAINERS.has(node.type) || node.type === 'TEXT') return null;
+    const entry = this.common.index.get(shareName(node.name));
+    if (!entry) return null;
+    if (node.type === 'INSTANCE') {
+      // Instance của component trong Common / component phức tạp -> đi đường component như cũ.
+      const main = await node.getMainComponentAsync();
+      if (main && (commonDirOf(main.parent && main.parent.type === 'COMPONENT_SET' ? main.parent : main) || !(isPlainImage(main) || isAllVector(main)))) {
+        return null;
+      }
+    }
+    return entry;
+  }
+
+  async commonImage(node, entry, parent, parentBox, nodes) {
+    const def = this.baseDef(node, parent);
+    def.kind = 'image';
+    def.image = true;
+    def.sprite = await this.commonSprite(entry);
+    const fill = singleImageFill(node);
+    def.color = { ...WHITE, a: round((fill && fill.opacity != null ? fill.opacity : 1) * node.opacity) };
+    const box = absBox(node);
+    if (box.mirrored) this.warn(node, 'Bị lật (flip): bỏ qua');
+    const e = entry.node;
+    if (box.w > 0 && box.h > 0 && e.width > 0 && e.height > 0) {
+      if (Math.abs(Math.log(box.w / box.h / (e.width / e.height))) > ASPECT_TOLERANCE) {
+        this.warn(node, `Khác tỉ lệ với Common/${entry.path}: ảnh sẽ bị kéo giãn`);
+      }
+    }
+    this.place(def, box, parentBox, node.constraints);
+    nodes.push(def);
+    this.commonUses++;
+  }
+
+  /** Xuất ảnh trong Common (cả frame, 1 thư mục con hoặc 1 ảnh). */
+  async exportCommon(node) {
+    const inside = (n) => {
+      for (let x = n; x; x = x.parent) if (x === node) return true;
+      return false;
+    };
+    let count = 0;
+    for (const entry of this.common.entries) {
+      if (!inside(entry.node)) continue;
+      try {
+        await this.commonSprite(entry);
+        count++;
+      } catch (err) {
+        this.warn(entry.node, `Bỏ qua ảnh: ${errorMessage(err)}`);
+      }
+    }
+    for (const comp of this.common.components) if (inside(comp)) await this.componentPrefab(comp);
+    return count;
   }
 
   async buildPrefab(root, meta) {
@@ -322,7 +419,14 @@ class Exporter {
       return;
     }
     if (node.type === 'SLICE') return;
+    // Chỉ text tên txt_* là chữ động (dev gán dữ liệu); text khác bỏ qua.
+    if (node.type === 'TEXT' && !isTxtName(node.name)) {
+      this.textSkipped.push(node.name);
+      return;
+    }
     try {
+      const common = await this.commonFor(node);
+      if (common) return await this.commonImage(node, common, parent, parentBox, nodes);
       if ('blendMode' in node && node.blendMode !== 'NORMAL' && node.blendMode !== 'PASS_THROUGH') {
         this.warn(node, `Blend mode ${node.blendMode}: uGUI không hỗ trợ, hiển thị như Normal`);
       }
@@ -544,34 +648,41 @@ class Exporter {
  * @param {readonly SceneNode[]} selection
  * @param {{fileName: string, textMode?: 'tmp' | 'legacy' | 'image', progress?: (done: number, total: number, name: string) => void}} options
  */
-export async function exportUnity(selection, { fileName, fileId = '', textMode = 'tmp', progress }) {
-  const roots = [];
-  const addRoot = (n) => {
-    if (n.type === 'SECTION') n.children.forEach(addRoot);
-    else if (n.type === 'COMPONENT_SET') n.children.forEach(addRoot);
-    else if (['FRAME', 'GROUP', 'COMPONENT', 'INSTANCE'].includes(n.type)) roots.push(n);
-  };
-  selection.forEach(addRoot);
-  if (!roots.length) throw new Error('Hãy chọn ít nhất 1 frame (màn hình), component hoặc section chứa frame');
+export async function exportUnity(selection, { fileName, fileId = '', textMode = 'tmp', commonFrames = [], progress }) {
+  const { units, warnings } = resolveUnits(selection);
+  if (!units.length) {
+    if (warnings.some((w) => /demo_/.test(w.message))) throw new Error('Các frame đã chọn đều có tên demo_*: không có gì để xuất sang Unity');
+    throw new Error('Hãy chọn ít nhất 1 frame (màn hình / thư mục), frame Common, component hoặc section chứa frame');
+  }
 
   const ex = new Exporter(progress, textMode);
   ex.fileId = fileId || 'local';
-  const demoRoots = roots.filter((r) => isDemoName(r.name));
-  for (const r of demoRoots) ex.warn(r, 'Tên demo_*: không xuất sang Unity');
-  roots.splice(0, roots.length, ...roots.filter((r) => !isDemoName(r.name)));
-  if (!roots.length) throw new Error('Các frame đã chọn đều có tên demo_*: không có gì để xuất sang Unity');
-  for (let i = 0; i < roots.length; i++) {
-    const root = roots[i];
-    if (progress) progress(i, roots.length, root.name);
-    if (root.type === 'COMPONENT') await ex.componentPrefab(root);
-    else if (root.type === 'INSTANCE') {
-      const main = await root.getMainComponentAsync();
+  for (const w of warnings) ex.warn(w.node, w.message);
+  // Bảng tên ảnh Common: mọi frame Common trong file + frame Common chứa phần được chọn.
+  const commons = [...commonFrames];
+  for (const u of units) if (u.kind === 'common') commons.push(rootOf(u.node));
+  ex.common = buildCommonIndex(commons.filter(isCommonRoot));
+  for (const d of ex.common.duplicates) {
+    ex.warn('Common', `Nhiều ảnh tên "${d.name}" (${d.paths.join(', ')}): layer cùng tên dùng ảnh đầu tiên`);
+  }
+
+  let commonCount = 0;
+  for (let i = 0; i < units.length; i++) {
+    const { kind, node, folder } = units[i];
+    if (progress) progress(i, units.length, node.name);
+    if (kind === 'common') commonCount += await ex.exportCommon(node);
+    else if (kind === 'component') await ex.componentPrefab(node);
+    else if (kind === 'instance') {
+      const main = await node.getMainComponentAsync();
       if (main) await ex.componentPrefab(main);
-      else ex.warn(root, 'Không tìm thấy component gốc, bỏ qua');
-    } else await ex.screenPrefab(root);
+      else ex.warn(node, 'Không tìm thấy component gốc, bỏ qua');
+    } else await ex.screenPrefab(node, folder);
   }
   if (ex.textCount) {
     ex.warn('Text', `${ex.textCount} text xuất dạng ảnh${ex.textMode === 'image' ? ' (đã chọn chế độ Ảnh)' : ''}`);
+  }
+  if (ex.textSkipped.length) {
+    ex.warn('Text', `${ex.textSkipped.length} text không có tên txt_ → bỏ qua (vd "${ex.textSkipped[0]}")`);
   }
   if (ex.demoSkipped.length) {
     ex.warn('Demo', `${ex.demoSkipped.length} layer demo_ không xuất (vd "${ex.demoSkipped[0]}")`);
@@ -594,7 +705,7 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
     prefabs: ex.prefabs,
     warnings: ex.warnings,
   };
-  const base = roots.length === 1 ? roots[0].name : fileName;
+  const base = units.length === 1 ? units[0].node.name : fileName;
   return {
     json: JSON.stringify(data),
     fileName: `${assetPath(base).replace(/\//g, '_')}.unity.json`,
@@ -602,6 +713,8 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
     spriteCount: ex.sprites.size,
     textCount: ex.textNodes,
     textMode: ex.textMode,
+    commonCount,
+    commonUses: ex.commonUses,
     prefabs: ex.prefabs.map((p) => `${p.kind === 'screen' ? '▣' : '◇'} ${p.path}`),
     warnings: ex.warnings,
   };

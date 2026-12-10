@@ -53,6 +53,13 @@ test('layer demo_* (không xuất Unity)', () => {
   for (const n of ['demon_icon', 'btn_demo', 'demonstration', 'demo/item', '']) assert.equal(js.isDemoName(n), false, n);
 });
 
+test('frame Common / text txt_*', () => {
+  for (const n of ['Common', 'common', 'COMMON', ' Common ']) assert.equal(js.isCommonName(n), true, n);
+  for (const n of ['Commons', 'common_btn', 'Uncommon', '']) assert.equal(js.isCommonName(n), false, n);
+  for (const n of ['txt_score', 'txt', 'Txt Score', 'TXT_GOLD', 'txtGold', 'group/txt_name']) assert.equal(js.isTxtName(n), true, n);
+  for (const n of ['text_score', 'score', 'txtx', 'my_txt', '']) assert.equal(js.isTxtName(n), false, n);
+});
+
 test('text layer lấy nội dung chữ làm tên', () => {
   assert.equal(js.isAutoTextName('PLAY', 'PLAY'), true);
   assert.equal(js.isAutoTextName('Gold: 100', 'Gold:\r100'.replace('\r', ' ')), true);
