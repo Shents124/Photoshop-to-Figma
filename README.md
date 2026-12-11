@@ -9,13 +9,20 @@ Bộ công cụ đưa UI từ file Photoshop sang Figma, rồi dựng thành **p
 | Package `com.zbase.figmatounity` | Unity Editor | **Tools → Figma → Unity**: dựng / cập nhật prefab, sprite, text (TextMeshPro hoặc Legacy) |
 
 ```
- ARTIST (Photoshop)           DESIGNER (Figma)                        DEV (Unity)
- PSD gốc                      Tab "PSD → Figma"                       Tools → Figma → Unity
-   │ export-for-figma.jsx       │ frame + frame Common (dùng chung)      │ Import .unity.json
-   ▼                            │ Tab "Figma → Unity"                    ▼
- <tên>_export.psd  ─────────▶   ▼                                     Prefab, Sprite, Sprite dùng chung
-                              <tên>.unity.json  ─────────────────▶   (cập nhật tại chỗ khi import lại)
+ ARTIST                                                                  DEV (Unity)
+ Photoshop   PSD gốc ── export-for-figma.jsx ──▶ <tên>_export.psd
+                                                      │
+ Figma       Tab "PSD → Figma" ◀──────────────────────┘
+             sắp frame (Common, thư mục màn)
+             Tab "Figma → Unity" ──▶ <tên>.unity.json ──────────────▶   Tools → Figma → Unity
+                                                                         Prefab, Sprite, Sprite dùng chung
+                                                                         (cập nhật tại chỗ khi import lại)
 ```
+
+Có 2 vai: **Artist** làm Photoshop và Figma, **Dev** làm Unity.
+
+> 📘 **Artist đọc trước:** [Quy tắc đặt tên layer](docs/dat-ten-layer.md). Tên layer quyết định tên object, tên sprite
+> trong Unity và ảnh nào được dùng chung.
 
 **Mục lục:** [Cài đặt](#cài-đặt) · [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng) · [Xử lý sự cố](#xử-lý-sự-cố) ·
 [Chi tiết tham khảo](#chi-tiết-tham-khảo) · [Phát triển](#phát-triển)
@@ -27,8 +34,7 @@ Bộ công cụ đưa UI từ file Photoshop sang Figma, rồi dựng thành **p
 ### Yêu cầu
 | Người dùng | Cần |
 |---|---|
-| Artist | Photoshop CC 2020 trở lên (Windows / macOS) |
-| Designer | **Figma Desktop** (bản web không nạp được plugin từ máy) và **đủ font** của game |
+| Artist | Photoshop CC 2020 trở lên (Windows / macOS); **Figma Desktop** (bản web không nạp được plugin từ máy) và **đủ font** của game |
 | Dev Unity | Unity **2022.3** trở lên hoặc **Unity 6**. TextMeshPro (không bắt buộc) |
 | Người sửa tool | Node.js 18+ (người chỉ dùng tool **không cần**) |
 
@@ -88,10 +94,13 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 
 ## Hướng dẫn sử dụng
 
-### Bước 1 – Artist: chuẩn bị PSD
-1. **Đặt tên layer / group kiểu snake_case**: chữ thường không dấu, số, `_`. Ví dụ `btn_close`, `icon_gear_01`, `txt_title`.
-   Không để tên mặc định như `Layer 1`, `Group 2`, `Shape 3`.
-   Phần chỉ để demo (danh sách mẫu, avatar mẫu…) đặt tên **`demo_*`**: vẫn thấy trong Figma nhưng không vào Unity.
+### Artist
+
+#### Bước 1 – Chuẩn bị PSD (Photoshop)
+1. **Đặt tên layer / group** theo [Quy tắc đặt tên layer](docs/dat-ten-layer.md). Tóm tắt:
+   - chữ thường không dấu, số, `_` (vd `btn_close`, `icon_gear_01`), không để tên mặc định như `Layer 1`, `Group 2`;
+   - **cùng ảnh → cùng tên, khác ảnh → khác tên** (tên quyết định ảnh dùng chung);
+   - dữ liệu mẫu đặt **`demo_*`** (thấy trong Figma, không vào Unity); text cần đổi nội dung đặt **`txt_*`**.
 2. Layer là ảnh **đã có component trong Figma** (avatar, icon cắt sẵn): đặt tên **trùng tên component** và gắn **nhãn đỏ**
    (chuột phải vào layer → Red).
 3. Text cần đổi nội dung hoặc dịch: để là **text layer** (nên đặt tên `txt_*`, vd `txt_score`), chỉ dùng effect đơn giản
@@ -102,9 +111,8 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 6. Đọc báo cáo:
    - Mục **CẦN ĐẶT LẠI TÊN**: sửa tên trong file gốc rồi chạy lại script.
    - Mục **Đã đổi tên sang snake_case**: script đã tự đổi trong bản export. Nên sửa luôn file gốc cho thống nhất.
-7. Gửi `<tên>_export.psd` cho designer.
 
-### Bước 2 – Designer: dựng trong Figma
+#### Bước 2 – Dựng trong Figma
 1. *(Tuỳ chọn)* Tab **Ảnh → Component** → **Chọn thư mục…**: đưa ảnh cắt sẵn (avatar, icon…) vào Figma, mỗi ảnh thành một component.
 2. Tab **PSD → Figma** → **Chọn file PSD…** (chọn được nhiều file một lúc). Giữ nguyên 3 ô tick:
    - *Layer cùng tên + cùng hình (được khác kích thước) với màn đã import → component dùng chung*
@@ -112,18 +120,20 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
    - *Text layer → chữ Figma*
 3. Đọc kết quả hiện trong plugin:
    - **Font thiếu** → cài font rồi import lại.
-   - **Tên mặc định** → báo artist đặt tên.
+   - **Tên mặc định** → đặt lại tên trong PSD gốc, chạy lại script, import lại.
    - **Component dùng chung** vừa tạo (nằm trong frame **Common → `_Unsorted`**).
-4. **Sắp xếp frame** theo [cấu trúc xuất Unity](#cấu-trúc-figma-để-xuất-unity):
+4. **Đổi tên frame** bỏ đuôi `_export` (vd `Leaderboard_tab_1_export` → `Leaderboard_tab_1`) trước lần xuất Unity đầu tiên:
+   tên frame thành tên prefab.
+5. **Sắp xếp frame** theo [cấu trúc xuất Unity](#cấu-trúc-figma-để-xuất-unity):
    - Frame **`Common`**: tạo frame con theo thư mục sprite dùng chung (`Btn`, `Icon_main`, `Icon_gear`…), kéo ảnh / component
      dùng chung từ `_Unsorted` vào đúng frame con.
    - Màn tính năng nhiều phần (`Leaderboard_tab_1`, `Leaderboard_tab_2`…): tạo frame **`Leaderboard`** và kéo các frame màn vào.
-5. Đặt **constraints** cho layer cần bám cạnh màn hình. Mặc định mọi layer neo góc trên-trái.
+6. Đặt **constraints** cho layer cần bám cạnh màn hình. Mặc định mọi layer neo góc trên-trái.
    - Thanh trên: *Top*. Nút góc phải: *Right*.
    - Nền: *Left & Right* + *Top & Bottom*.
    - Popup: *Center*.
 
-### Bước 3 – Designer: xuất cho Unity
+#### Bước 3 – Xuất cho Unity (Figma)
 1. Trên canvas, chọn phần cần xuất. Plugin hiện trước dòng **"Sẽ xuất: …"** (prefab nào, sprite dùng chung nào).
    - Frame thư mục (`Leaderboard`) → mọi prefab bên trong. Chọn 1 frame màn (hoặc layer bên trong) → chỉ prefab đó.
    - Frame `Common` hoặc 1 frame con của nó (`Common/Btn`) → sprite dùng chung.
@@ -131,7 +141,9 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 2. Tab **Figma → Unity**: chọn kiểu text (**TextMeshPro** / **Legacy Text** / **Ảnh**) → **Xuất JSON cho Unity**.
 3. Gửi file `<tên>.unity.json` cho dev. Sprite đã nằm sẵn trong file.
 
-### Bước 4 – Dev: import vào Unity
+### Dev
+
+#### Bước 4 – Import vào Unity
 1. Mở **Tools → Figma → Unity**.
 2. **Lần đầu** chọn 4 thư mục. Lựa chọn được nhớ riêng cho từng project.
    | Ô | Chứa |
@@ -143,22 +155,22 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 3. **Import file .unity.json…** → xem báo cáo:
    - prefab tạo mới (`+`) hoặc cập nhật (`↻`);
    - **sprite dùng chung mới**. Sprite nằm trong `_Unsorted/` là chưa có nhóm: kéo vào đúng thư mục con
-     (lần sau vẫn giữ chỗ đó), hoặc nhờ designer đặt nhóm;
+     (lần sau vẫn giữ chỗ đó), hoặc nhờ artist kéo ảnh vào frame con của `Common`;
    - cảnh báo, đặc biệt là **font chưa có**.
 4. Nếu có font chưa có: bấm **Bảng font…** → điền Font / TMP Font Asset cho các dòng mới → bấm **Import lại**.
    Nên commit file `FigmaToUnitySettings.asset` để cả team dùng chung.
 5. Kéo prefab màn hình vào Canvas. Đặt Canvas Scaler: *Scale With Screen Size*, Reference Resolution bằng kích thước frame trong Figma.
 6. Gắn script, `Button`, bật `raycastTarget` cho nút bấm… Những chỉnh sửa này **được giữ** khi import lại.
 
-### Bước 5 – Khi có thay đổi
+### Khi có thay đổi
 | Thay đổi | Làm |
 |---|---|
-| Art đổi trong PSD | Artist chạy lại script → designer import lại PSD, **xoá frame cũ** → xuất → dev bấm **Import lại** |
-| Sửa trực tiếp trong Figma | Xuất lại → dev **Import lại** |
+| Art đổi trong PSD | Artist chạy lại script → import lại PSD vào Figma, **xoá frame cũ**; frame mới đổi tên như cũ và kéo vào đúng frame thư mục (vd `Leaderboard`) → xuất → dev bấm **Import lại** |
+| Sửa trực tiếp trong Figma | Artist xuất lại → dev **Import lại** |
 | Dev muốn sắp xếp lại asset trong Unity | Di chuyển / đổi tên prefab, sprite thoải mái; lần import sau vẫn cập nhật đúng file đó |
 
 > ⚠ **Không đổi tên layer** sau khi dev đã gắn script. Unity nhận object theo tên layer, nên đổi tên thành object mới
-> và tham chiếu cũ bị mất.
+> và tham chiếu cũ bị mất. Cần đổi thì artist báo dev trước.
 
 ---
 
@@ -166,13 +178,14 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 | Hiện tượng | Nguyên nhân / cách xử lý |
 |---|---|
 | Không thấy plugin trong menu Figma | Chưa import `manifest.json`, hoặc đang dùng Figma web / FigJam |
-| Text trong Figma là font Inter | Máy designer chưa có font đó → cài font, import lại PSD |
+| Text trong Figma là font Inter | Máy artist chưa có font đó → cài font, import lại PSD |
 | Text bị chèn dạng ảnh | Text xoay / warp / theo path, hoặc có effect phức tạp (bevel, gradient…) → xem cảnh báo trong plugin |
 | Instance component lệch kích thước | Layer component không phải Smart Object, hoặc còn Layer Style → chạy script Photoshop trước |
 | Layer giống nhau mà không thành component dùng chung | Phải **cùng tên** (snake_case, bỏ `copy N`) **và cùng hình** (khác kích thước được, tỉ lệ khung lệch ≤ 8%). Tên mặc định (`Layer 12`) không gộp → đặt tên. Kéo giãn lệch tỉ lệ → dùng component + nhãn đỏ |
 | Sprite nằm trong `_Unsorted/` | Ảnh nằm thẳng trong `Common` hoặc trong `Common/_Unsorted` → kéo vào frame con đúng nhóm (`Common/Btn`), hoặc kéo sprite vào thư mục con trong Unity |
 | Text có trong Figma mà không có trong Unity | Tên (hoặc tên group cha) bắt đầu bằng `demo_` → không xuất |
 | Layer dùng nhầm sprite của Common | Layer trùng tên với 1 ảnh trong `Common` (so snake_case, bỏ `copy N`) → đổi tên layer nếu là ảnh khác |
+| Prefab có đuôi `_export` | Frame vẫn mang tên file `<tên>_export` → đổi tên frame trong Figma trước lần xuất đầu tiên |
 | Ra 1 prefab `Leaderboard` thay vì từng tab | Frame `Leaderboard` có layer không phải frame (ảnh, text, group…) → chỉ là thư mục khi **mọi** layer con là frame |
 | Sprite có hậu tố `_2` | Trùng tên file với sprite của layer / component khác → đặt tên layer khác nhau |
 | Có prefab `Home_2` | Có 2 frame cùng tên trong cùng thư mục khi xuất → xoá frame cũ trong Figma |
@@ -187,6 +200,8 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 ## Chi tiết tham khảo
 
 ### Quy tắc tên layer: snake_case
+Hướng dẫn cho artist: [docs/dat-ten-layer.md](docs/dat-ten-layer.md). Phần dưới là cách tool áp dụng quy tắc.
+
 Tên layer đi thẳng thành tên node Figma, tên GameObject và tên file sprite trong Unity, nên phải là **snake_case**
 (chữ thường không dấu, số, `_`): `btn_close`, `icon_gear_01`, `txt_title`.
 - **Tên mặc định của Photoshop** (`Layer 1`, `Group 2`, `Shape 3`, `Rectangle 1`, `Vector Smart Object`, `Lớp 1`…) → báo **CẦN ĐẶT LẠI TÊN**.
@@ -236,6 +251,8 @@ hoặc nằm trong group `demo_*`. Nên đặt tên `txt_*` (vd `txt_score`) cho
   Khi bật, text không tên `txt_*` bị bỏ và plugin báo tổng số text bị bỏ.
 
 ### Layer demo: `demo_*`
+(Cách đặt tên cho artist: [docs/dat-ten-layer.md](docs/dat-ten-layer.md#6-dữ-liệu-mẫu-demo_).)
+
 Phần chỉ để demo trong PSD (dữ liệu mẫu, avatar mẫu, số liệu mẫu…): đặt tên layer / group bắt đầu bằng **`demo_`**
 (hoặc đúng là `demo`), vd `demo_list`, `demo_avatar`. `Demo Avatar` cũng được, vì tên tự đổi thành `demo_avatar`.
 - **Figma**: vẫn dựng bình thường để xem bố cục. Không bị gộp thành component dùng chung.
@@ -268,20 +285,14 @@ Script nhân bản file rồi lưu `<tên>_export.psd` + `<tên>_export_report.t
 PSD không có clipping mask thì dùng script có sẵn của Photoshop cũng được: **File → Scripts → Flatten All Layer Effects**
 + **Flatten All Masks**, rồi Save As bản copy. Cách này không đổi tên sang snake_case (plugin vẫn đổi khi đọc).
 
-**Quy tắc cho artist**
-| Việc | Lý do |
-|---|---|
-| Đặt tên **snake_case**, không để tên mặc định (`Layer 1`, `Group 2`…) | Thành tên GameObject / file sprite trong Unity |
-| Phần chỉ để demo (dữ liệu mẫu…) đặt tên **`demo_*`** | Vẫn thấy trong Figma nhưng không xuất sang Unity |
-| Đặt **tên layer = tên component** (`avatars/avatar_0` hoặc `avatar_0`) | Để plugin dùng lại component |
-| Ảnh là component nên đặt bằng **File → Place Embedded/Linked (Smart Object)** | Plugin lấy kích thước thật của ảnh, gồm cả viền trong suốt. Layer thường bị Photoshop cắt viền trong suốt → instance có thể lệch kích thước (plugin cảnh báo) |
-| Không để tên kiểu `avatar_0 copy 2` | Đuôi `copy 2` bị bỏ → trùng tên với layer gốc |
-| Gom layer vào **group** có tên rõ ràng | Group được giữ nguyên trong Figma và Unity |
-| Gắn nhãn đỏ cho layer component, cắt ảnh component **cùng kiểu** (có stroke thì PSD cũng có stroke) | Kích thước instance = khung layer gồm stroke; plugin báo nếu không tìm thấy component cùng tên |
-| Adjustment layer (Curves, Levels…) sẽ bị bỏ qua | Figma không có tương đương |
-| Text cần đổi nội dung / dịch thì để là **text layer** (nên tên `txt_*`), effect đơn giản. Tiêu đề trang trí phức tạp thì Rasterize | Text đơn giản → chữ Figma → TextMeshPro; text phức tạp → ảnh |
-| Bật **Maximize compatibility** khi lưu PSD | Để có ảnh preview tổng hợp |
-| Smart Object không nên xoay | Plugin chỉ dùng khung bao, không giữ góc xoay |
+**Quy tắc cho artist** khi làm PSD (đặt tên, nhãn đỏ, Smart Object, text, group…): xem [docs/dat-ten-layer.md](docs/dat-ten-layer.md).
+Thêm vài lưu ý kỹ thuật:
+- Ảnh là component nên đặt bằng **File → Place Embedded/Linked (Smart Object)**. Plugin lấy kích thước thật của ảnh, gồm cả viền
+  trong suốt; layer thường bị Photoshop cắt viền trong suốt nên instance có thể lệch kích thước (plugin cảnh báo).
+- Cắt ảnh component **cùng kiểu** với PSD (có stroke thì PSD cũng có stroke): kích thước instance = khung layer gồm stroke.
+- Adjustment layer (Curves, Levels…) bị bỏ qua: Figma không có tương đương.
+- Smart Object không nên xoay: plugin chỉ dùng khung bao, không giữ góc xoay.
+- Bật **Maximize compatibility** khi lưu PSD để có ảnh preview tổng hợp.
 
 ### Tab "Ảnh → Component"
 - **Nhóm (prefix)**: mặc định `Avatars` → tên component `Avatars/avatar_0`… (để trống = không nhóm).
@@ -315,7 +326,7 @@ PSD không có clipping mask thì dùng script có sẵn của Photoshop cũng �
 
   Đủ cả hai thì:
   - tạo component `<tên layer>` trong frame **`Common` → `_Unsorted`** (chưa có frame Common thì plugin tạo trên page hiện tại).
-    Ảnh của component lấy **bản lớn nhất** trong nhóm, để thu nhỏ không bị vỡ. Designer kéo component sang frame con
+    Ảnh của component lấy **bản lớn nhất** trong nhóm, để thu nhỏ không bị vỡ. Artist kéo component sang frame con
     (`Common/Btn`…) để chọn thư mục sprite trong Unity;
   - layer mới thành instance, scale về đúng kích thước của layer;
   - **ảnh cũ ở các màn trước cũng được đổi thành instance** (giữ vị trí, kích thước, opacity, effect, constraints).
@@ -331,7 +342,7 @@ PSD không có clipping mask thì dùng script có sẵn của Photoshop cũng �
 - Không gộp: text layer, layer nhỏ hơn 64 px², layer tên mặc định (`Layer 12`, `Vector Smart Object`), layer `demo_*`,
   layer đã khớp component theo tên.
 - **Import lại cùng file PSD** (cùng tên file) không bị coi là trùng với frame cũ của chính nó.
-- Ảnh cũ ở màn trước được so theo **tên hiện tại** trong Figma: designer đổi tên ảnh đó thì nó không còn khớp.
+- Ảnh cũ ở màn trước được so theo **tên hiện tại** trong Figma: đổi tên ảnh đó trong Figma thì nó không còn khớp.
 - Frame import từ bản plugin cũ chưa có ảnh thu nhỏ: chỉ gộp khi giống hệt pixel → import lại PSD đó một lần nếu cần.
 - Component tạo bằng bản plugin cũ (page `Shared`) vẫn được dùng lại và vẫn xuất được; nên kéo sang frame `Common`.
 

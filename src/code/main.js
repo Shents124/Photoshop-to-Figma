@@ -240,7 +240,7 @@ async function scanFile(docName) {
     if (n.type === 'COMPONENT' && n.parent && n.parent.type === 'COMPONENT_SET') continue;
     takenNames.add(n.name.toLowerCase());
     const hash = n.type === 'COMPONENT' ? n.getPluginData('pixelHash') : '';
-    // shareName: tên gốc lúc tạo (component có thể bị designer đổi tên / chuyển nhóm sau đó).
+    // shareName: tên gốc lúc tạo (component có thể bị artist đổi tên / chuyển nhóm sau đó).
     const shared = hash ? shareEntry(n.getPluginData('shareName') || n.name, hash, n.getPluginData('thumb'), { node: n }) : null;
     if (shared) components.push(shared);
     // Component tự tạo lấy tên từ layer ("bg", "icon"...) -> chỉ khớp qua tên + hình, không khớp riêng theo tên.
@@ -262,7 +262,7 @@ async function scanFile(docName) {
 }
 
 // ---------------------------------------------------------------------------
-// Component dùng chung: frame "Common" > "_Unsorted" (designer kéo sang Common/Btn, Common/Icon… để chọn thư mục sprite)
+// Component dùng chung: frame "Common" > "_Unsorted" (artist kéo sang Common/Btn, Common/Icon… để chọn thư mục sprite)
 // ---------------------------------------------------------------------------
 const SHARED_SECTION_KEY = '__psd_shared__';
 const UNSORTED_NAME = '_Unsorted';
@@ -822,7 +822,7 @@ async function handlePsd(doc, options = {}) {
 // ---------------------------------------------------------------------------
 // Luồng 3: frame -> JSON cho Unity
 // ---------------------------------------------------------------------------
-/** Phần đang chọn sẽ xuất thành gì (prefab nào / sprite dùng chung), để designer thấy trước khi xuất Unity. */
+/** Phần đang chọn sẽ xuất thành gì (prefab nào / sprite dùng chung), để artist thấy trước khi xuất Unity. */
 function postSelection() {
   const selection = figma.currentPage.selection;
   const names = selection.map((n) => n.name);
