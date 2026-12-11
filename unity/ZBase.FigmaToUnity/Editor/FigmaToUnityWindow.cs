@@ -132,6 +132,7 @@ namespace ZBase.FigmaToUnity.Editor
             EditorGUILayout.LabelField(
                 $"{_report.Source}: {_report.Prefabs.Count} prefab, sprite {_report.SpritesWritten} ghi mới / {_report.SpritesUnchanged} không đổi, " +
                 $"{_report.Texts} text ({_report.TextComponent})" +
+                (_report.SlicedSprites > 0 ? $", {_report.SlicedSprites} sprite 9-slice đặt border" : "") +
                 (_report.MaterialsCreated > 0 ? $", {_report.MaterialsCreated} material mới" : ""),
                 EditorStyles.wordWrappedLabel);
             _scroll = EditorGUILayout.BeginScrollView(_scroll);

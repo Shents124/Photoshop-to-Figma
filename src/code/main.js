@@ -9,7 +9,8 @@ import { toFigmaBlendMode } from './blend.js';
 import { groupPathOf, gridPositions, contentBottom, fitBox, rightOf, pushApart } from './layout.js';
 import { collectShareable, planShared, shareEntry, uniqueName } from './shared.js';
 import { buildFontIndex, matchFont, FALLBACK_FONT } from './fonts.js';
-import { exportUnity } from './unity.js';
+import { exportUnity, nineSliceOf } from './unity.js';
+import { borderLabel } from './nine-slice.js';
 import { resolveUnits, isCommonFrame, isFolderFrame, isProjectFrame, projectOf } from './figma-structure.js';
 import { carryConstraints } from './carry.js';
 import { isCommonName, parsePsdName, snakeCase, stripExportSuffix } from '../common/naming.js';
@@ -1004,12 +1005,16 @@ function postSelection() {
   const selection = figma.currentPage.selection;
   const names = selection.map((n) => n.name);
   const { units } = resolveUnits(selection);
+  const slice = (n) => {
+    const r = n.type === 'COMPONENT' ? nineSliceOf(n) : null;
+    return r && r.border ? ` 9-slice (${borderLabel(r.border)})` : '';
+  };
   const labels = units.map((u) =>
     u.kind === 'common'
-      ? `${u.project ? `${u.project.name}/` : ''}${u.node.name} → sprite dùng chung`
+      ? `${u.project ? `${u.project.name}/` : ''}${u.node.name} → sprite dùng chung${slice(u.node)}`
       : u.kind === 'screen'
         ? `▣ ${u.folder ? `${u.folder}/` : ''}${u.node.name}`
-        : `◇ ${u.node.name} → sprite`,
+        : `◇ ${u.node.name} → sprite${slice(u.node)}`,
   );
   figma.ui.postMessage({ type: 'selection', count: names.length, names: names.slice(0, 5), units: labels.slice(0, 8), unitCount: labels.length });
 }

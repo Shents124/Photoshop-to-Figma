@@ -87,7 +87,7 @@ Từ đó suy ra cách đặt tên:
 - **Tránh tên chung chung** như `bg`, `icon`, `frame`, `line` đứng một mình. Thêm ngữ cảnh: `bg_slot`, `icon_gem`, `line_divider`.
   Nếu frame `Common` có ảnh tên `bg`, mọi layer tên `bg` ở mọi màn của dự án sẽ dùng ảnh đó.
 - Cùng ảnh nhưng **kéo giãn lệch tỉ lệ** (nút rộng 200 và rộng 300 cùng chiều cao) thì không được gộp, và trong Unity sẽ bị méo.
-  Báo dev xử lý loại ảnh này (9-slice).
+  Loại ảnh này làm **component 9-slice** (xem [mục 11](#11-ảnh-giãn-được-9-slice-nút-khung-thanh)).
 
 ## 5. Không trùng tên trong cùng group
 
@@ -157,6 +157,34 @@ Plugin tự tạo frame dự án, frame tính năng và frame `Common` của d�
 Đổi tên một layer thì Unity coi đó là **object mới**: object cũ bị xoá, script dev đã gắn cũng mất theo.
 Cần đổi tên thì báo dev trước.
 
+## 11. Ảnh giãn được (9-slice): nút, khung, thanh
+
+Nút hay khung popup dùng nhiều kích thước thì làm **component 9-slice** trong Figma.
+Khi kéo to, góc giữ nguyên, chỉ phần giữa giãn. Sang Unity, component này thành 1 sprite có border và Image **Sliced**.
+
+Cách làm:
+1. Cắt ảnh thành 9 mảnh: 4 góc, 4 cạnh, 1 giữa. Nút chỉ giãn ngang thì cắt 3 mảnh: trái, giữa, phải.
+2. Đặt cả 9 mảnh vào **1 component** (`btn_red`, `frame_popup`…), mỗi mảnh là 1 layer ảnh, không group.
+3. Đặt **Constraints** cho từng mảnh (bảng dưới).
+4. Thử: kéo to một instance trong Figma. Góc không méo là đúng. Bảng **"Sẽ xuất"** hiện `9-slice (trên/phải/dưới/trái)`.
+
+| Mảnh | Constraints ngang | Constraints dọc |
+|---|---|---|
+| Góc trên-trái | Left | Top |
+| Cạnh trên | Left & Right | Top |
+| Góc trên-phải | Right | Top |
+| Cạnh trái | Left | Top & Bottom |
+| Giữa | Left & Right | Top & Bottom |
+| Cạnh phải | Right | Top & Bottom |
+| Góc dưới-trái | Left | Bottom |
+| Cạnh dưới | Left & Right | Bottom |
+| Góc dưới-phải | Right | Bottom |
+
+Lưu ý:
+- Các mảnh cùng cột phải cùng bề rộng; cùng hàng phải cùng chiều cao. Mảnh phải ghép khít, không hở.
+- Không để text hay icon (Center) trong component 9-slice. Đặt chúng ở instance, bên ngoài component.
+- Có mảnh Left & Right / Top & Bottom mà lưới lệch → plugin cảnh báo **"không ra lưới 9-slice"** và xuất ảnh thường (giãn sẽ bị méo).
+
 ---
 
 ## Kiểm tra trước khi giao
@@ -167,4 +195,5 @@ Cần đổi tên thì báo dev trước.
 - [ ] Dữ liệu mẫu đã đặt `demo_…`.
 - [ ] Text cần đổi nội dung đặt `txt_…`; chữ trang trí đã Rasterize.
 - [ ] Tên file PSD đúng dạng `{dự án}_{tính năng}_{phần}`; tên dự án / tính năng không có `_`.
+- [ ] Nút / khung cần giãn đã làm component 9-slice; không có cảnh báo "không ra lưới 9-slice".
 - [ ] Trong Figma: màn nằm đúng `Dự án › Tính năng`; dòng **"Sẽ xuất: …"** trong tab Figma → Unity ra đúng prefab mong muốn.

@@ -35,6 +35,8 @@ namespace ZBase.FigmaToUnity.Editor
         public string scope;
         /// <summary>Đường dẫn tương đối: "Screens/Home/bg.png" (screen) hoặc "button/btn_close.png" (shared).</summary>
         public string path;
+        /// <summary>9-slice (px): x trái, y dưới, z phải, w trên. 0 = không phải 9-slice (giữ border dev tự đặt).</summary>
+        public Vector4 border;
         public string base64;
     }
 

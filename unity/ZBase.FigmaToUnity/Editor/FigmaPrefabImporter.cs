@@ -21,6 +21,8 @@ namespace ZBase.FigmaToUnity.Editor
         public readonly List<string> Warnings = new List<string>();
         public int SpritesWritten;
         public int SpritesUnchanged;
+        /// <summary>Sprite được đặt / cập nhật border 9-slice theo Figma.</summary>
+        public int SlicedSprites;
         public int Texts;
         public int MaterialsCreated;
         public string TextComponent;
@@ -193,6 +195,7 @@ namespace ZBase.FigmaToUnity.Editor
             var ids = new Dictionary<string, string>();
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var created = new HashSet<string>();
+            var borders = new Dictionary<string, Vector4>(); // asset -> border 9-slice từ Figma
             foreach (var s in defs)
             {
                 // Sprite đã import trước (kể cả đã bị chuyển thư mục) -> ghi đè tại chỗ.
@@ -222,21 +225,34 @@ namespace ZBase.FigmaToUnity.Editor
                     }
                 }
                 paths[s.key] = assetPath;
+                if (s.border != Vector4.zero) borders[assetPath] = s.border;
             }
             AssetDatabase.Refresh();
 
-            // Ảnh mới -> kiểu Sprite. Ảnh đã có: chỉ sửa nếu chưa phải Sprite, giữ border / nén / atlas dev đã chỉnh.
+            // Ảnh mới -> kiểu Sprite. Ảnh đã có: chỉ sửa nếu chưa phải Sprite, giữ nén / atlas dev đã chỉnh.
+            // Border: component 9-slice trong Figma là nguồn (luôn ghi), còn lại giữ border dev tự đặt.
             AssetDatabase.StartAssetEditing();
             try
             {
                 foreach (var assetPath in new HashSet<string>(paths.Values))
                 {
                     if (!(AssetImporter.GetAtPath(assetPath) is TextureImporter ti)) continue;
-                    if (!created.Contains(assetPath) && ti.textureType == TextureImporterType.Sprite) continue;
-                    ti.textureType = TextureImporterType.Sprite;
-                    ti.spriteImportMode = SpriteImportMode.Single;
-                    ti.mipmapEnabled = false;
-                    ti.alphaIsTransparency = true;
+                    var setType = created.Contains(assetPath) || ti.textureType != TextureImporterType.Sprite;
+                    var hasBorder = borders.TryGetValue(assetPath, out var border);
+                    var setBorder = hasBorder && (setType || ti.spriteBorder != border);
+                    if (!setType && !setBorder) continue;
+                    if (setType)
+                    {
+                        ti.textureType = TextureImporterType.Sprite;
+                        ti.spriteImportMode = SpriteImportMode.Single;
+                        ti.mipmapEnabled = false;
+                        ti.alphaIsTransparency = true;
+                    }
+                    if (hasBorder)
+                    {
+                        ti.spriteBorder = border;
+                        report.SlicedSprites++;
+                    }
                     ti.SaveAndReimport();
                 }
                 foreach (var kv in ids) ctx.Index.Mark(kv.Key, kv.Value);

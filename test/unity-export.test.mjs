@@ -512,3 +512,67 @@ test('component bọc 1 ảnh (Create component từ layer ảnh) -> dùng ảnh
   const only = JSON.parse((await exportUnity([label], { fileName: 'x', fileId: 'F' })).json);
   assert.deepEqual([only.prefabs.length, only.sprites.map((s) => [s.path, s.scope, s.slot])], [0, [['tag.png', 'shared', 'comp_k-tag']]]);
 });
+
+test('component 9-slice (mảnh ảnh + constraints Stretch) -> sprite có border; kéo giãn instance vẫn dùng chung', async () => {
+  const C = (horizontal, vertical) => ({ horizontal, vertical });
+  // Khung 90×50: viền trái 10, phải 20, trên 8, dưới 12
+  const X = 12000;
+  const cols = [[0, 10, 'MIN'], [10, 60, 'STRETCH'], [70, 20, 'MAX']];
+  const rows = [[0, 8, 'MIN'], [8, 30, 'STRETCH'], [38, 12, 'MAX']];
+  const pieces = [];
+  rows.forEach(([y, h, v], r) =>
+    cols.forEach(([x, w, hz], c) =>
+      pieces.push(node('RECTANGLE', { name: `p${r}${c}`, ax: X + x, ay: y, width: w, height: h, fills: imageFill('h-bg'), constraints: C(hz, v) })),
+    ),
+  );
+  let exportSettings = null;
+  const panel = node(
+    'COMPONENT',
+    {
+      name: 'panel_frame',
+      key: 'k-panel',
+      ax: X,
+      ay: 0,
+      width: 90,
+      height: 50,
+      exportAsync: async (settings) => {
+        exportSettings = settings;
+        return solidPng(90, 50, [1, 2, 3, 255]);
+      },
+    },
+    pieces,
+  );
+  // Có Stretch nhưng icon Center -> không ra lưới: cảnh báo, ảnh thường
+  const bad = node('COMPONENT', { name: 'btn_bad', key: 'k-bad', ax: 13000, ay: 0, width: 70, height: 30 }, [
+    node('RECTANGLE', { name: 'bg', ax: 13000, ay: 0, width: 70, height: 30, fills: solid(1, 0, 0), constraints: C('STRETCH', 'STRETCH') }),
+    node('RECTANGLE', { name: 'icon', ax: 13030, ay: 10, width: 10, height: 10, fills: imageFill('h-icon'), constraints: C('CENTER', 'CENTER') }),
+  ]);
+  const screen = node('FRAME', { name: 'Popup', ax: 0, ay: 0, width: 600, height: 400 }, [
+    // Kéo giãn instance: mảnh con đổi kích thước theo constraints (override chỉ hình học)
+    instance(panel, { name: 'panel_big', ax: 10, ay: 10, width: 300, height: 200, overrides: [{ id: 'I9;1', overriddenFields: ['width', 'height'] }] }),
+    instance(panel, { name: 'panel_small', ax: 10, ay: 250, width: 90, height: 50 }),
+    // Đổi ảnh 1 mảnh -> ảnh riêng
+    instance(panel, { name: 'panel_edit', ax: 320, ay: 10, width: 90, height: 50, overrides: [{ id: 'I9;2', overriddenFields: ['fills'] }] }),
+    instance(bad, { name: 'bad', ax: 320, ay: 100, width: 140, height: 30 }),
+  ]);
+  const result = await exportUnity([screen], { fileName: 'x', fileId: 'F' });
+  if (process.env.FIGMA_UNITY_OUT_SLICE) writeFileSync(process.env.FIGMA_UNITY_OUT_SLICE, result.json);
+  const data = JSON.parse(result.json);
+  const prefab = data.prefabs[0];
+  const sprites = new Map(data.sprites.map((s) => [s.key, s]));
+
+  const big = byNameIn(prefab, 'panel_big');
+  assert.equal(big.sprite, byNameIn(prefab, 'panel_small').sprite, 'kéo giãn vẫn dùng chung 1 sprite');
+  const s = sprites.get(big.sprite);
+  assert.deepEqual([s.path, s.scope, s.slot, s.border], ['panel_frame.png', 'shared', 'comp_k-panel', { x: 10, y: 12, z: 20, w: 8 }]);
+  assert.deepEqual(exportSettings, { format: 'PNG', useAbsoluteBounds: true }, 'render đúng khung component');
+  assert.equal(result.sliceCount, 1);
+  assert.ok(!result.warnings.some((w) => /panel_big/.test(w.node)), 'không cảnh báo override khi chỉ kéo giãn');
+
+  const edit = sprites.get(byNameIn(prefab, 'panel_edit').sprite);
+  assert.deepEqual([edit.scope, edit.path], ['screen', 'Popup/panel_edit.png']);
+
+  const b = sprites.get(byNameIn(prefab, 'bad').sprite);
+  assert.deepEqual([b.path, b.border], ['btn_bad.png', { x: 0, y: 0, z: 0, w: 0 }]);
+  assert.ok(result.warnings.some((w) => /btn_bad/.test(w.node) && /không ra lưới 9-slice/.test(w.message) && /Center/.test(w.message)));
+});

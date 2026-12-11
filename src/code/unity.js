@@ -12,6 +12,7 @@
 //  - Ảnh thường                 -> Image, sprite = ảnh gốc trong Figma (không render lại, không mất chất lượng)
 //  - Instance của component    -> Image dùng chung 1 sprite: ảnh gốc nếu component chỉ là 1 ảnh, còn lại render cả component
 //    (instance có chỉnh sửa bên trong -> ảnh riêng của instance)
+//  - Component 9-slice (nhiều mảnh ảnh + constraints Stretch, src/code/nine-slice.js) -> sprite có border, Unity dùng Image Sliced
 //  - Text, vector, hình có stroke/bo góc/effect -> render thành PNG (sprite riêng)
 //  - Constraints -> anchor của RectTransform; opacity của group/frame -> CanvasGroup
 //
@@ -32,6 +33,7 @@ import {
 import { isDemoName, isTxtName } from '../common/naming.js';
 import { shareName, ASPECT_TOLERANCE } from './shared.js';
 import { resolveUnits, buildCommonIndex, commonDirOf, isCommonFrame, projectOf } from './figma-structure.js';
+import { nineSlice, unityBorder } from './nine-slice.js';
 
 /** Cách xuất TEXT: chữ TextMeshPro, chữ Legacy (UnityEngine.UI.Text) hoặc render thành ảnh. */
 export const TEXT_MODES = ['tmp', 'legacy', 'image'];
@@ -117,13 +119,45 @@ function textsIn(node) {
   return out;
 }
 
-/** Instance có chỉnh sửa bên trong (đổi chữ, ẩn/hiện layer con…) -> hình khác component gốc. */
-function hasInnerOverrides(node) {
+const GEOMETRY_FIELDS = new Set(['width', 'height', 'x', 'y', 'relativeTransform']);
+
+/**
+ * Instance có chỉnh sửa bên trong (đổi chữ, ẩn/hiện layer con…) -> hình khác component gốc.
+ * ignoreGeometry: component 9-slice, mảnh con đổi kích thước / vị trí khi kéo giãn instance là bình thường.
+ */
+function hasInnerOverrides(node, ignoreGeometry = false) {
   try {
-    return Boolean(node.overrides && node.overrides.some((o) => o.id !== node.id));
+    if (!node.overrides) return false;
+    return node.overrides.some(
+      (o) => o.id !== node.id && (!ignoreGeometry || !o.overriddenFields || o.overriddenFields.some((f) => !GEOMETRY_FIELDS.has(f))),
+    );
   } catch (err) {
     return false; // API cũ không có overrides
   }
+}
+
+/**
+ * Component 9-slice: {border} | {problem} | null (xem src/code/nine-slice.js).
+ * Mảnh = con trực tiếp đang hiện: layer lá (ảnh / hình), không text, không xoay; component không có effect / stroke.
+ */
+export function nineSliceOf(comp) {
+  if (!comp || comp.type !== 'COMPONENT' || !hasChildren(comp)) return null;
+  const kids = comp.children.filter((c) => c.visible !== false);
+  const stretchy = (c) => c.constraints && (c.constraints.horizontal === 'STRETCH' || c.constraints.vertical === 'STRETCH');
+  if (kids.length < 2 || !kids.some(stretchy)) return null;
+  if (effectsOf(comp).length || strokesOf(comp).length) return { problem: 'component có effect / stroke' };
+  const cb = absBox(comp);
+  if (Math.abs(cb.rotation) > 0.01 || cb.mirrored) return { problem: 'component bị xoay / lật' };
+  const pieces = [];
+  for (const c of kids) {
+    if (c.type === 'TEXT') return { problem: `có text "${c.name}"` };
+    if (hasChildren(c) || !c.constraints) return { problem: `"${c.name}" là group / frame, mỗi mảnh phải là 1 layer ảnh` };
+    const b = absBox(c);
+    if (Math.abs(b.rotation) > 0.01 || b.mirrored) return { problem: `"${c.name}" bị xoay / lật` };
+    const { horizontal, vertical } = c.constraints;
+    pieces.push({ name: c.name, x: b.x - cb.x, y: b.y - cb.y, w: b.w, h: b.h, horizontal, vertical });
+  }
+  return nineSlice({ w: cb.w, h: cb.h }, pieces);
 }
 
 function componentName(comp) {
@@ -172,6 +206,8 @@ class Exporter {
     this.prefabPaths = new Map();
     this.prefabs = [];
     this.componentSprites = new Map(); // id component -> key sprite
+    this.slices = new Map(); // id component -> border 9-slice (null = không phải)
+    this.sliceCount = 0;
     this.warnings = [];
     this.textCount = 0;
   }
@@ -212,8 +248,8 @@ class Exporter {
     return this.addSprite(key, bytes, base, imageExt(bytes), target);
   }
 
-  async rasterSprite(node, base, target) {
-    const bytes = await node.exportAsync({ format: 'PNG' });
+  async rasterSprite(node, base, target, settings = {}) {
+    const bytes = await node.exportAsync(Object.assign({ format: 'PNG' }, settings));
     return this.addSprite(`ras_${bytesHash(bytes)}`, bytes, base, 'png', target);
   }
 
@@ -269,9 +305,15 @@ class Exporter {
   async componentSprite(main, path = this.sharedPath(main)) {
     if (this.componentSprites.has(main.id)) return this.componentSprites.get(main.id);
     const target = { slot: this.componentId(main), shared: true };
-    const img = soleImage(main);
+    const slice = this.sliceOf(main);
+    const img = slice ? null : soleImage(main);
     let sprite;
-    if (img && (await this.imageFits(img))) {
+    if (slice) {
+      // Đúng khung component (không lấy phần tràn / bóng) để border khớp pixel.
+      sprite = await this.rasterSprite(main, path, target, { useAbsoluteBounds: true });
+      this.sprites.get(sprite).border = slice;
+      this.sliceCount++;
+    } else if (img && (await this.imageFits(img))) {
       sprite = await this.imageSprite(singleImageFill(img).imageHash, path, target);
     } else {
       sprite = await this.rasterSprite(main, path, target);
@@ -282,6 +324,18 @@ class Exporter {
     }
     this.componentSprites.set(main.id, sprite);
     return sprite;
+  }
+
+  /** Border 9-slice của component (null = không phải), báo 1 lần nếu có Stretch mà không ra lưới. */
+  sliceOf(main) {
+    if (!this.slices.has(main.id)) {
+      const r = nineSliceOf(main);
+      if (r && r.problem) {
+        this.warn(main, `Có layer Stretch nhưng không ra lưới 9-slice (${r.problem}): xuất ảnh thường, giãn trong Unity sẽ bị méo`);
+      }
+      this.slices.set(main.id, r && r.border ? r.border : null);
+    }
+    return this.slices.get(main.id);
   }
 
   /** Prefab màn hình: <thư mục>/<tên frame>, sprite riêng của màn nằm trong thư mục cùng đường dẫn. */
@@ -348,7 +402,8 @@ class Exporter {
     const box = absBox(node);
     if (box.mirrored) this.warn(node, 'Bị lật (flip): bỏ qua');
     const e = entry.node;
-    if (box.w > 0 && box.h > 0 && e.width > 0 && e.height > 0) {
+    const sliced = Boolean((this.sprites.get(def.sprite) || {}).border); // 9-slice: giãn là đúng ý
+    if (!sliced && box.w > 0 && box.h > 0 && e.width > 0 && e.height > 0) {
       if (Math.abs(Math.log(box.w / box.h / (e.width / e.height))) > ASPECT_TOLERANCE) {
         this.warn(node, `Khác tỉ lệ với Common/${entry.path}: ảnh sẽ bị kéo giãn`);
       }
@@ -637,7 +692,7 @@ class Exporter {
       this.warn(node, 'Không tìm thấy component gốc: xuất thành ảnh');
       return this.raster(node, parent, parentBox, nodes, folder);
     }
-    if (hasInnerOverrides(node)) {
+    if (hasInnerOverrides(node, Boolean(this.sliceOf(main)))) {
       this.warn(node, 'Instance có chỉnh sửa bên trong (override): xuất ảnh riêng, không dùng chung sprite của component');
       return this.raster(node, parent, parentBox, nodes, folder);
     }
@@ -746,6 +801,7 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
       slot: s.slot || '',
       scope: s.scope,
       path: s.path,
+      border: unityBorder(s.border), // 9-slice (px), Vector4 của Unity: x trái, y dưới, z phải, w trên
       base64: figma.base64Encode(s.bytes),
     })),
     prefabs: ex.prefabs,
@@ -761,6 +817,7 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
     textMode: ex.textMode,
     commonCount,
     commonUses: ex.commonUses,
+    sliceCount: ex.sliceCount,
     prefabs: ex.prefabs.map((p) => `${p.kind === 'screen' ? '▣' : '◇'} ${p.path}`),
     warnings: ex.warnings,
   };
