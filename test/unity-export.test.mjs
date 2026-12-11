@@ -110,7 +110,7 @@ const okComp = node('COMPONENT', { name: 'Buttons/OK', width: 120, height: 40, a
   node('RECTANGLE', { name: 'bg', ax: 5000, ay: 0, width: 120, height: 40, fills: [{ type: 'SOLID', color: { r: 0, g: 0.5, b: 1 }, visible: true }] }),
   node('RECTANGLE', { name: 'shine', ax: 5000, ay: 0, width: 40, height: 40, fills: imageFill('h-shine') }),
   textNode('OK', [seg(0, 2, { fontSize: 20 })], { name: 'txt_label', ax: 5010, ay: 10, width: 100, height: 20 }),
-  // text tĩnh (không phải txt_) -> không xuất
+  // text không có tên txt_: mặc định vẫn xuất; txtOnly -> bỏ
   textNode('Mua', [seg(0, 3)], { name: 'Mua', ax: 5010, ay: 10, width: 100, height: 20 }),
 ]);
 
@@ -249,8 +249,8 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   assert.equal(fancy.kind, 'image', 'text gradient -> ảnh');
   assert.match(sprites.get(fancy.sprite).path, /^Home\/txt_fancy\.png$/);
   assert.equal(byName(data.prefabs[0], 'txt_label')[0].kind, 'text');
-  assert.equal(byName(data.prefabs[0], 'Mua').length, 0, 'text không phải txt_ -> bỏ');
-  assert.ok(result.warnings.some((w) => /1 text không có tên txt_ → bỏ qua \(vd "Mua"\)/.test(w.message)));
+  assert.equal(byName(data.prefabs[0], 'Mua')[0].kind, 'text', 'mặc định xuất mọi text');
+  assert.ok(!result.warnings.some((w) => /txt_/.test(w.message)));
 
   const overlay = byName(home, 'overlay')[0];
   assert.deepEqual([overlay.anchorMin, overlay.anchorMax], [{ x: 0, y: 0 }, { x: 1, y: 1 }]);
@@ -269,7 +269,7 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   assert.ok(!allNodes.some((n) => /demo/i.test(n)), 'không xuất layer demo');
   assert.ok(!sprites.has('img_h-demo'), 'không xuất sprite demo');
   assert.ok(result.warnings.some((w) => /2 layer demo_ không xuất/.test(w.message)));
-  assert.equal(result.textCount, 2);
+  assert.equal(result.textCount, 3);
 });
 
 test('exportUnity: chế độ Ảnh -> mọi text render thành sprite', async () => {
@@ -278,7 +278,7 @@ test('exportUnity: chế độ Ảnh -> mọi text render thành sprite', async 
   assert.equal(data.textMode, 'image');
   const texts = data.prefabs.flatMap((p) => p.nodes).filter((n) => n.kind === 'text');
   assert.equal(texts.length, 0);
-  assert.ok(result.warnings.some((w) => /3 text xuất dạng ảnh/.test(w.message)));
+  assert.ok(result.warnings.some((w) => /4 text xuất dạng ảnh/.test(w.message)));
 });
 
 test('exportUnity: frame được chọn tên demo_* -> bỏ qua', async () => {
@@ -337,7 +337,7 @@ function project() {
   return { common, leaderboard, tab1, tab2, home, iconC };
 }
 
-test('cấu trúc: frame thư mục -> mỗi frame con 1 prefab; layer cùng tên Common dùng sprite Common; chỉ xuất txt_', async () => {
+test('cấu trúc: frame thư mục -> mỗi frame con 1 prefab; layer cùng tên Common dùng sprite Common; xuất mọi text', async () => {
   const p = project();
   const result = await exportUnity([p.leaderboard], { fileName: 'x', fileId: 'F', commonFrames: [p.common] });
   const data = JSON.parse(result.json);
@@ -364,8 +364,7 @@ test('cấu trúc: frame thư mục -> mỗi frame con 1 prefab; layer cùng tê
   assert.deepEqual([sprites.get('img_h-bg').path, sprites.get('img_h-bg').scope], ['Leaderboard/Leaderboard_tab_1/bg.png', 'screen']);
 
   assert.equal(byNameIn(tab1, 'txt_score').kind, 'text');
-  assert.equal(byNameIn(tab1, 'Title'), undefined);
-  assert.ok(result.warnings.some((w) => /1 text không có tên txt_/.test(w.message)));
+  assert.equal(byNameIn(tab1, 'Title').kind, 'text', 'luật txt_ đang tắt: text khác vẫn xuất');
   // frame lồng bên trong prefab = GameObject
   assert.equal(byNameIn(data.prefabs[1], 'content').kind, 'container');
   assert.ok(!data.prefabs.some((x) => /demo_tab/.test(x.path)));
@@ -407,4 +406,13 @@ test('cấu trúc: tên trùng trong Common -> cảnh báo, dùng ảnh đầu t
   const result = await exportUnity([p.tab1], { fileName: 'x', commonFrames: [p.common] });
   assert.ok(result.warnings.some((w) => /Nhiều ảnh tên "btn_red" \(Btn\/btn_red, _Unsorted\/btn_red\)/.test(w.message)));
   assert.equal(byNameIn(JSON.parse(result.json).prefabs[0], 'btn_red copy').sprite, 'img_h-ok');
+});
+
+test('txtOnly (đang tắt mặc định): bật thì chỉ xuất text tên txt_*', async () => {
+  const p = project();
+  const result = await exportUnity([p.tab1], { fileName: 'x', commonFrames: [p.common], txtOnly: true });
+  const tab1 = JSON.parse(result.json).prefabs[0];
+  assert.equal(byNameIn(tab1, 'txt_score').kind, 'text');
+  assert.equal(byNameIn(tab1, 'Title'), undefined);
+  assert.ok(result.warnings.some((w) => /1 text không có tên txt_ → bỏ qua \(vd "Title"\)/.test(w.message)));
 });

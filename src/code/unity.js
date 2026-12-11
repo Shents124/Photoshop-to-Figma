@@ -5,7 +5,7 @@
 //  - Frame gốc chỉ chứa frame   -> thư mục; mỗi frame con = 1 prefab <Gốc>/<Con>
 //  - Frame gốc khác             -> prefab <Tên>
 //  - Component phức tạp         -> prefab Components/<tên>
-//  - Text: chỉ text tên txt_* được xuất, text khác bỏ qua
+//  - Text: xuất mọi text (trừ demo_*). Tuỳ chọn txtOnly (đang tắt): chỉ xuất text tên txt_*
 //
 // Ánh xạ trong prefab:
 //  - Group / Frame con          -> GameObject rỗng (Frame có nền -> Image, clip -> RectMask2D)
@@ -124,8 +124,9 @@ function nodePath(node) {
 }
 
 class Exporter {
-  constructor(progress, textMode = 'tmp') {
+  constructor(progress, textMode = 'tmp', txtOnly = false) {
     this.progress = progress || (() => {});
+    this.txtOnly = txtOnly;
     this.textMode = TEXT_MODES.includes(textMode) ? textMode : 'tmp';
     this.textNodes = 0;
     this.demoSkipped = [];
@@ -419,8 +420,8 @@ class Exporter {
       return;
     }
     if (node.type === 'SLICE') return;
-    // Chỉ text tên txt_* là chữ động (dev gán dữ liệu); text khác bỏ qua.
-    if (node.type === 'TEXT' && !isTxtName(node.name)) {
+    // txtOnly: chỉ text tên txt_* là chữ động (dev gán dữ liệu); text khác bỏ qua.
+    if (this.txtOnly && node.type === 'TEXT' && !isTxtName(node.name)) {
       this.textSkipped.push(node.name);
       return;
     }
@@ -648,14 +649,17 @@ class Exporter {
  * @param {readonly SceneNode[]} selection
  * @param {{fileName: string, textMode?: 'tmp' | 'legacy' | 'image', progress?: (done: number, total: number, name: string) => void}} options
  */
-export async function exportUnity(selection, { fileName, fileId = '', textMode = 'tmp', commonFrames = [], progress }) {
+/** Tạm tắt luật txt_: xuất mọi text (trừ demo_*). Bật lại: đổi thành true, hoặc truyền txtOnly khi gọi exportUnity. */
+export const TXT_ONLY_DEFAULT = false;
+
+export async function exportUnity(selection, { fileName, fileId = '', textMode = 'tmp', commonFrames = [], txtOnly = TXT_ONLY_DEFAULT, progress }) {
   const { units, warnings } = resolveUnits(selection);
   if (!units.length) {
     if (warnings.some((w) => /demo_/.test(w.message))) throw new Error('Các frame đã chọn đều có tên demo_*: không có gì để xuất sang Unity');
     throw new Error('Hãy chọn ít nhất 1 frame (màn hình / thư mục), frame Common, component hoặc section chứa frame');
   }
 
-  const ex = new Exporter(progress, textMode);
+  const ex = new Exporter(progress, textMode, txtOnly);
   ex.fileId = fileId || 'local';
   for (const w of warnings) ex.warn(w.node, w.message);
   // Bảng tên ảnh Common: mọi frame Common trong file + frame Common chứa phần được chọn.

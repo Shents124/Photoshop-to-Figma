@@ -94,8 +94,8 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
    Phần chỉ để demo (danh sách mẫu, avatar mẫu…) đặt tên **`demo_*`**: vẫn thấy trong Figma nhưng không vào Unity.
 2. Layer là ảnh **đã có component trong Figma** (avatar, icon cắt sẵn): đặt tên **trùng tên component** và gắn **nhãn đỏ**
    (chuột phải vào layer → Red).
-3. Text cần đổi nội dung hoặc dịch: để là **text layer** tên **`txt_*`** (vd `txt_score`), chỉ dùng effect đơn giản
-   (1 stroke màu trơn, drop shadow). **Chỉ text tên `txt_*` được xuất sang Unity**; chữ tĩnh / tiêu đề trang trí thì để thành ảnh.
+3. Text cần đổi nội dung hoặc dịch: để là **text layer** (nên đặt tên `txt_*`, vd `txt_score`), chỉ dùng effect đơn giản
+   (1 stroke màu trơn, drop shadow). Tiêu đề trang trí phức tạp thì để thành ảnh.
 4. Lưu PSD với **Maximize compatibility** bật.
 5. Chạy script `export-for-figma.jsx` (xem [Cài đặt](#2-script-photoshop)). Script tạo `<tên>_export.psd` và
    `<tên>_export_report.txt` cạnh file gốc. **File gốc không bị sửa.**
@@ -171,7 +171,7 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 | Instance component lệch kích thước | Layer component không phải Smart Object, hoặc còn Layer Style → chạy script Photoshop trước |
 | Layer giống nhau mà không thành component dùng chung | Phải **cùng tên** (snake_case, bỏ `copy N`) **và cùng hình** (khác kích thước được, tỉ lệ khung lệch ≤ 8%). Tên mặc định (`Layer 12`) không gộp → đặt tên. Kéo giãn lệch tỉ lệ → dùng component + nhãn đỏ |
 | Sprite nằm trong `_Unsorted/` | Ảnh nằm thẳng trong `Common` hoặc trong `Common/_Unsorted` → kéo vào frame con đúng nhóm (`Common/Btn`), hoặc kéo sprite vào thư mục con trong Unity |
-| Text có trong Figma mà không có trong Unity | Chỉ text tên **`txt_*`** được xuất → đổi tên text (vd `txt_score`). Chữ tĩnh nên để thành ảnh |
+| Text có trong Figma mà không có trong Unity | Tên (hoặc tên group cha) bắt đầu bằng `demo_` → không xuất |
 | Layer dùng nhầm sprite của Common | Layer trùng tên với 1 ảnh trong `Common` (so snake_case, bỏ `copy N`) → đổi tên layer nếu là ảnh khác |
 | Ra 1 prefab `Leaderboard` thay vì từng tab | Frame `Leaderboard` có layer không phải frame (ảnh, text, group…) → chỉ là thư mục khi **mọi** layer con là frame |
 | Sprite có hậu tố `_2` | Trùng tên file với sprite của layer / component khác → đặt tên layer khác nhau |
@@ -230,9 +230,10 @@ Figma (page)                         Unity
 - Hai ảnh cùng tên trong Common → cảnh báo, dùng ảnh đầu tiên.
 - Chuyển ảnh sang frame con khác của Common: sprite đã có trong Unity vẫn được nhận lại (theo tên), không sinh file mới.
 
-**Text: chỉ `txt_*`.** Chỉ TEXT tên `txt_*` (vd `txt_score`, `Txt Gold` → `txt_gold`) được xuất thành TextMeshPro / Legacy Text
-(hoặc ảnh nếu chọn chế độ Ảnh). Text khác **bỏ qua**, kể cả trong component, plugin báo tổng số text bị bỏ.
-Chữ tĩnh (tiêu đề, nhãn trang trí) nên để thành ảnh trong PSD.
+**Text.** Mọi TEXT được xuất thành TextMeshPro / Legacy Text (hoặc ảnh nếu chọn chế độ Ảnh), **trừ** text tên `demo_*`
+hoặc nằm trong group `demo_*`. Nên đặt tên `txt_*` (vd `txt_score`) cho text dev cần gán dữ liệu.
+- Luật "chỉ xuất text `txt_*`" **đang tạm tắt**. Bật lại: đổi `TXT_ONLY_DEFAULT = true` trong `src/code/unity.js` rồi `npm run build`.
+  Khi bật, text không tên `txt_*` bị bỏ và plugin báo tổng số text bị bỏ.
 
 ### Layer demo: `demo_*`
 Phần chỉ để demo trong PSD (dữ liệu mẫu, avatar mẫu, số liệu mẫu…): đặt tên layer / group bắt đầu bằng **`demo_`**
@@ -278,7 +279,7 @@ PSD không có clipping mask thì dùng script có sẵn của Photoshop cũng �
 | Gom layer vào **group** có tên rõ ràng | Group được giữ nguyên trong Figma và Unity |
 | Gắn nhãn đỏ cho layer component, cắt ảnh component **cùng kiểu** (có stroke thì PSD cũng có stroke) | Kích thước instance = khung layer gồm stroke; plugin báo nếu không tìm thấy component cùng tên |
 | Adjustment layer (Curves, Levels…) sẽ bị bỏ qua | Figma không có tương đương |
-| Text cần đổi nội dung / dịch thì để là **text layer** tên **`txt_*`**, effect đơn giản. Tiêu đề trang trí thì Rasterize | Chỉ text `txt_*` → TextMeshPro trong Unity; text khác không xuất |
+| Text cần đổi nội dung / dịch thì để là **text layer** (nên tên `txt_*`), effect đơn giản. Tiêu đề trang trí phức tạp thì Rasterize | Text đơn giản → chữ Figma → TextMeshPro; text phức tạp → ảnh |
 | Bật **Maximize compatibility** khi lưu PSD | Để có ảnh preview tổng hợp |
 | Smart Object không nên xoay | Plugin chỉ dùng khung bao, không giữ góc xoay |
 
@@ -394,7 +395,7 @@ Ngoài ra:
 | Layer trùng tên ảnh trong `Common` | `Image` dùng **sprite Common** `<Sprite dùng chung>/<thư mục Common>/<tên>.png` |
 | Instance của component 1 ảnh (tab Ảnh → Component, component dùng chung từ PSD) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png` |
 | Instance của component phức tạp | **Prefab lồng** `<Prefab>/Components/<tên component>`; scale đều → `localScale` |
-| Text tên `txt_*` | **TextMeshProUGUI** hoặc **Text** (Legacy) tuỳ lựa chọn, hoặc ảnh. Text khác: không xuất |
+| Text (trừ `demo_*`) | **TextMeshProUGUI** hoặc **Text** (Legacy) tuỳ lựa chọn, hoặc ảnh |
 | Vector, hình có stroke / bo góc / effect | Render thành PNG (sprite riêng) |
 | Constraints (Left / Right / Center / Left & Right / Scale) | Anchor của RectTransform. Group không có constraints → dùng constraints chung của các con |
 | Opacity của group / frame / instance | `CanvasGroup.alpha`; opacity của ảnh gộp vào `Image.color` |
