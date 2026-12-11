@@ -64,13 +64,13 @@ Hoặc copy cả thư mục. Plugin đã build sẵn (`code.js`, `ui.html`), kh�
 **Cách A – qua git (khuyên dùng cho team):**
 **Window → Package Manager → + → Add package from git URL…** → dán (cố định phiên bản bằng tag sau dấu `#`):
 ```
-https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity#v0.2.0
+https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity#v0.2.1
 ```
 Hoặc thêm vào `Packages/manifest.json`:
 ```json
-"com.zbase.figmatounity": "https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity#v0.2.0"
+"com.zbase.figmatounity": "https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity#v0.2.1"
 ```
-- **Lên bản mới**: đổi `#v0.2.0` thành tag mới (xem [danh sách tag](https://github.com/Shents124/Photoshop-to-Figma/tags)).
+- **Lên bản mới**: đổi `#v0.2.1` thành tag mới (xem [danh sách tag](https://github.com/Shents124/Photoshop-to-Figma/tags)).
 - Bỏ `#…` thì Unity lấy bản mới nhất của nhánh `main` tại lúc cài, và **không tự cập nhật** sau đó.
   Nên luôn ghi tag để cả team dùng cùng một bản.
 
