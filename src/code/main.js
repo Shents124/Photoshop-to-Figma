@@ -1009,7 +1009,7 @@ function postSelection() {
       ? `${u.project ? `${u.project.name}/` : ''}${u.node.name} → sprite dùng chung`
       : u.kind === 'screen'
         ? `▣ ${u.folder ? `${u.folder}/` : ''}${u.node.name}`
-        : `◇ ${u.node.name}`,
+        : `◇ ${u.node.name} → sprite`,
   );
   figma.ui.postMessage({ type: 'selection', count: names.length, names: names.slice(0, 5), units: labels.slice(0, 8), unitCount: labels.length });
 }

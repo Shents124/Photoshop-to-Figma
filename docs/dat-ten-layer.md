@@ -112,6 +112,8 @@ Chỉ tính phần đầu tên: `btn_demo` hay `demon_icon` **không** phải la
 
 - Text dev cần đổi nội dung (điểm, tên người chơi, giá tiền, chữ cần dịch): để là **text layer** và đặt tên **`txt_…`**.
   Chỉ dùng effect đơn giản: 1 stroke màu trơn, drop shadow.
+- **Component trong Figma xuất sang Unity thành 1 ảnh.** Text nằm trong component bị dính vào ảnh, dev không đổi được nội dung:
+  text cần đổi nội dung thì để ngoài component (vd nút = instance nền nút + text `txt_label` đặt bên trên, gom chung 1 group).
 - Tiêu đề, chữ trang trí có hiệu ứng phức tạp (gradient, bevel, chữ cong): **Rasterize** thành ảnh và đặt tên như ảnh, ví dụ `img_title_shop`.
 - Hiện tại tool xuất **mọi text** sang Unity (trừ `demo_`). Sau này có thể chỉ xuất text tên `txt_…`,
   nên hãy đặt `txt_` ngay từ bây giờ.

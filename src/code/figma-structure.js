@@ -89,20 +89,16 @@ function isVectorGroup(node) {
   return 'children' in node && node.children.length > 0 && node.children.every(ok);
 }
 
-const isSimpleComponent = (c) => Boolean(c) && (!('children' in c) || c.children.length === 0 || isVectorGroup(c));
-
 /**
- * Ảnh trong các frame Common.
+ * Ảnh trong các frame Common (component, kể cả component nhiều layer, cũng là 1 ảnh).
  * @returns {{
  *   entries: {name: string, node: any, dir: string[], path: string}[],  ảnh (xuất thành sprite dùng chung)
- *   components: any[],                                                    component phức tạp (xuất thành prefab)
  *   index: Map<string, any>,                                              tên (shareName) -> entry, để tra theo tên
  *   duplicates: {name: string, paths: string[]}[],
  * }}
  */
 export function buildCommonIndex(commonFrames) {
   const entries = [];
-  const components = [];
   const seen = new Set();
   const walk = (node, dir) => {
     for (const child of node.children || []) {
@@ -111,12 +107,6 @@ export function buildCommonIndex(commonFrames) {
         walk(child, child.type === 'FRAME' ? [...dir, child.name] : dir);
       } else if (child.type === 'GROUP' && !isVectorGroup(child)) {
         walk(child, dir); // group thường: không phải thư mục, chỉ gom layer
-      } else if (child.type === 'COMPONENT' && !isSimpleComponent(child)) {
-        components.push(child);
-      } else if (child.type === 'COMPONENT_SET') {
-        const main = child.defaultVariant || (child.children || [])[0];
-        if (isSimpleComponent(main)) entries.push({ name: shareName(child.name), node: child, dir, path: [...dir, child.name].join('/') });
-        else components.push(...(child.children || []));
       } else {
         entries.push({ name: shareName(child.name), node: child, dir, path: [...dir, child.name].join('/') });
       }
@@ -135,7 +125,7 @@ export function buildCommonIndex(commonFrames) {
     if (!index.has(e.name)) index.set(e.name, e);
     else dup.set(e.name, [...(dup.get(e.name) || [index.get(e.name).path]), e.path]);
   }
-  return { entries, components, index, duplicates: [...dup].map(([name, paths]) => ({ name, paths })) };
+  return { entries, index, duplicates: [...dup].map(([name, paths]) => ({ name, paths })) };
 }
 
 /**

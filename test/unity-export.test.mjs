@@ -172,24 +172,24 @@ function screens() {
   return [home, shop];
 }
 
-test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', async () => {
+test('exportUnity: prefab, sprite dùng chung, component = ảnh, constraints', async () => {
   const result = await exportUnity(screens(), { fileName: 'Test file', fileId: 'F1' });
   const data = JSON.parse(result.json);
   if (process.env.FIGMA_UNITY_OUT) writeFileSync(process.env.FIGMA_UNITY_OUT, result.json);
 
   assert.equal(data.format, 'figma-unity');
   assert.equal(result.fileName, 'Test_file.unity.json');
-  // component trước, màn hình sau; component chỉ xuất 1 lần dù dùng ở 2 màn
+  // component không thành prefab: chỉ có prefab màn hình
   assert.deepEqual(
     data.prefabs.map((p) => p.path),
-    ['Components/Buttons/OK', 'Home', 'Shop'],
+    ['Home', 'Shop'],
   );
 
   // id ổn định để Unity tìm lại asset dù đã bị chuyển thư mục
   assert.equal(data.fileId, 'F1');
   assert.deepEqual(
     data.prefabs.map((p) => p.key.replace(/_\d+:1$/, '_<id>')),
-    ['comp_F1_<id>', 'screen_F1_<id>', 'screen_F1_psd:Shop_export'],
+    ['screen_F1_<id>', 'screen_F1_psd:Shop_export'],
   );
   const sprites = new Map(data.sprites.map((s) => [s.key, s]));
   // Sprite dùng chung: đường dẫn trong thư mục dùng chung (bỏ "Shared/"), nhóm theo tên / section
@@ -197,18 +197,16 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   assert.equal(sprites.get('img_h-icon').scope, 'shared');
   assert.equal(sprites.get('img_h-gear').path, 'icon_gear/icon_gear_01.png');
   assert.equal(sprites.get('img_h-ok').path, 'button/btn_ok.png');
-  // ảnh con của component phức tạp: dùng chung, nằm theo tên component
-  assert.equal(sprites.get('img_h-shine').scope, 'shared');
-  assert.equal(sprites.get('img_h-shine').path, 'Buttons/OK/shine.png');
-  assert.match(sprites.get('img_h-shine').slot, /^comp_F1_\d+:1\/shine$/);
+  // component nhiều layer: render cả component thành 1 sprite dùng chung, không tách ảnh con
+  assert.ok(!sprites.has('img_h-shine'));
   assert.equal(sprites.get('img_h-icon').slot, 'comp_k-icon');
-  assert.equal(byNameIn(data.prefabs[1], 'icon_flat').sprite, 'img_h-icon');
+  assert.equal(byNameIn(data.prefabs[0], 'icon_flat').sprite, 'img_h-icon');
   assert.equal(sprites.get('img_h-bg').scope, 'screen');
   assert.match(sprites.get('img_h-bg').slot, /^screen_F1_\d+:1\/bg$/);
   assert.equal(sprites.get('img_h-bg').path, 'Home/bg.png');
   assert.equal(data.sprites.length, new Set(data.sprites.map((s) => s.path.toLowerCase())).size);
 
-  const home = data.prefabs[1];
+  const home = data.prefabs[0];
   const byName = (prefab, name) => prefab.nodes.filter((n) => n.name === name);
   assert.equal(byName(home, '_PSD preview').length, 0, 'bỏ qua preview');
   assert.deepEqual(home.nodes[0].anchorMin, { x: 0, y: 0 });
@@ -225,10 +223,13 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   assert.deepEqual(icon1.offsetMax, { x: ICON.width, y: 0 });
 
   const btn = byName(home, 'btn')[0];
-  assert.equal(btn.kind, 'prefab');
-  assert.equal(btn.prefab, data.prefabs[0].key);
-  assert.deepEqual(btn.scale, { x: 2, y: 2 }, 'instance scale đều -> localScale');
-  assert.equal(btn.offsetMax.x - btn.offsetMin.x, 120, 'giữ kích thước component');
+  assert.equal(btn.kind, 'image');
+  const okSprite = sprites.get(btn.sprite);
+  assert.match(okSprite.slot, /^comp_F1_\d+:1$/);
+  assert.deepEqual([okSprite.path, okSprite.scope], ['Buttons/OK.png', 'shared']);
+  assert.equal(btn.offsetMax.x - btn.offsetMin.x, 240, 'sprite kéo theo khung instance');
+  assert.deepEqual(btn.scale, { x: 1, y: 1 });
+  assert.ok(result.warnings.some((w) => /Component có text \(txt_label, Mua\)/.test(w.message)));
 
   assert.equal(data.textMode, 'tmp');
   const title = byName(home, 'txt_title')[0];
@@ -249,20 +250,17 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   const fancy = byName(home, 'txt_fancy')[0];
   assert.equal(fancy.kind, 'image', 'text gradient -> ảnh');
   assert.match(sprites.get(fancy.sprite).path, /^Home\/txt_fancy\.png$/);
-  assert.equal(byName(data.prefabs[0], 'txt_label')[0].kind, 'text');
-  assert.equal(byName(data.prefabs[0], 'Mua')[0].kind, 'text', 'mặc định xuất mọi text');
-  assert.ok(!result.warnings.some((w) => /txt_/.test(w.message)));
+  assert.ok(!result.warnings.some((w) => /txt_ → bỏ qua/.test(w.message)));
 
   const overlay = byName(home, 'overlay')[0];
   assert.deepEqual([overlay.anchorMin, overlay.anchorMax], [{ x: 0, y: 0 }, { x: 1, y: 1 }]);
   assert.deepEqual(overlay.color, { r: 0, g: 0, b: 0, a: 0.4 });
 
-  const shop = data.prefabs[2];
+  const shop = data.prefabs[1];
   assert.equal(byName(shop, 'gem')[0].sprite, 'img_h-icon');
   const buy = byName(shop, 'buy')[0];
-  assert.equal(buy.prefab, data.prefabs[0].key);
-  assert.deepEqual(buy.scale, { x: 1, y: 1 });
-  assert.equal(buy.offsetMax.x - buy.offsetMin.x, 150, 'khác tỉ lệ -> đổi kích thước');
+  assert.equal(buy.sprite, btn.sprite, 'component dùng ở 2 màn: 1 sprite');
+  assert.equal(buy.offsetMax.x - buy.offsetMin.x, 150);
 
   assert.ok(result.warnings.some((w) => /gradient/.test(w.message)));
   // demo_*: không có node, không có sprite, có cảnh báo tổng hợp
@@ -270,7 +268,7 @@ test('exportUnity: prefab, sprite dùng chung, prefab lồng, constraints', asyn
   assert.ok(!allNodes.some((n) => /demo/i.test(n)), 'không xuất layer demo');
   assert.ok(!sprites.has('img_h-demo'), 'không xuất sprite demo');
   assert.ok(result.warnings.some((w) => /2 layer demo_ không xuất/.test(w.message)));
-  assert.equal(result.textCount, 3);
+  assert.equal(result.textCount, 1);
 });
 
 test('exportUnity: chế độ Ảnh -> mọi text render thành sprite', async () => {
@@ -279,7 +277,7 @@ test('exportUnity: chế độ Ảnh -> mọi text render thành sprite', async 
   assert.equal(data.textMode, 'image');
   const texts = data.prefabs.flatMap((p) => p.nodes).filter((n) => n.kind === 'text');
   assert.equal(texts.length, 0);
-  assert.ok(result.warnings.some((w) => /4 text xuất dạng ảnh/.test(w.message)));
+  assert.ok(result.warnings.some((w) => /2 text xuất dạng ảnh/.test(w.message)));
 });
 
 test('exportUnity: frame được chọn tên demo_* -> bỏ qua', async () => {
@@ -383,7 +381,7 @@ test('cấu trúc: chọn layer bên trong -> prefab chứa nó; frame có nội
   assert.equal(data.sprites.find((s) => s.key === 'img_h-bg').path, 'Home/bg.png');
 });
 
-test('cấu trúc: chọn Common / thư mục con -> chỉ sprite dùng chung (component phức tạp -> prefab)', async () => {
+test('cấu trúc: chọn Common / thư mục con -> chỉ sprite dùng chung (component nhiều layer cũng là ảnh)', async () => {
   const p = project();
   let result = await exportUnity([p.common.children[0]], { fileName: 'x', fileId: 'F' }); // Common/Btn
   let data = JSON.parse(result.json);
@@ -394,9 +392,9 @@ test('cấu trúc: chọn Common / thư mục con -> chỉ sprite dùng chung (c
 
   result = await exportUnity([p.common], { fileName: 'x', fileId: 'F' });
   data = JSON.parse(result.json);
-  assert.deepEqual(data.sprites.map((s) => s.path).sort(), ['Btn/btn_red.png', '_Unsorted/icon_gem.png', 'popup_frame/shine.png']);
-  assert.deepEqual(data.prefabs.map((x) => x.path), ['Components/popup_frame']);
-  assert.equal(result.commonCount, 2);
+  assert.deepEqual(data.sprites.map((s) => s.path).sort(), ['Btn/btn_red.png', '_Unsorted/icon_gem.png', 'popup_frame.png']);
+  assert.equal(data.prefabs.length, 0);
+  assert.equal(result.commonCount, 3);
 });
 
 test('cấu trúc: tên trùng trong Common -> cảnh báo, dùng ảnh đầu tiên', async () => {
@@ -485,4 +483,32 @@ test('nhiều dự án: chọn frame dự án -> Common của dự án + mọi p
 
   result = await exportUnity([p.w.proj, p.k.proj], { fileName: 'x', fileId: 'F', commonFrames: p.commonFrames });
   assert.ok(result.warnings.some((w) => /2 dự án cùng lúc \(Warrior, Kingdom\)/.test(w.message)));
+});
+
+test('component bọc 1 ảnh (Create component từ layer ảnh) -> dùng ảnh gốc; instance có override -> ảnh riêng', async () => {
+  const wrapped = node('COMPONENT', { name: 'icon_star', key: 'k-star', ax: 9000, ay: 0, width: ICON.width, height: ICON.height }, [
+    node('RECTANGLE', { name: 'icon_star', ax: 9000, ay: 0, width: ICON.width, height: ICON.height, fills: imageFill('h-icon') }),
+  ]);
+  const label = node('COMPONENT', { name: 'tag', key: 'k-tag', ax: 9500, ay: 0, width: 100, height: 30 }, [
+    textNode('NEW', [seg(0, 3)], { name: 'txt_tag', ax: 9500, ay: 0, width: 100, height: 30 }),
+  ]);
+  const screen = node('FRAME', { name: 'Event', ax: 0, ay: 0, width: 400, height: 300 }, [
+    instance(wrapped, { name: 'star', ax: 10, ay: 10, width: ICON.width * 2, height: ICON.height * 2 }),
+    instance(label, { name: 'tag_hot', ax: 10, ay: 200, width: 100, height: 30, overrides: [{ id: 'I1;2', overriddenFields: ['characters'] }] }),
+  ]);
+  const result = await exportUnity([screen], { fileName: 'x', fileId: 'F' });
+  const data = JSON.parse(result.json);
+  assert.deepEqual(data.prefabs.map((p) => p.path), ['Event']);
+  const sprites = new Map(data.sprites.map((s) => [s.key, s]));
+  const star = byNameIn(data.prefabs[0], 'star');
+  assert.equal(star.sprite, 'img_h-icon', 'ảnh gốc, không render lại');
+  assert.deepEqual([sprites.get('img_h-icon').path, sprites.get('img_h-icon').slot], ['icon_star.png', 'comp_k-star']);
+  const tag = byNameIn(data.prefabs[0], 'tag_hot');
+  assert.equal(tag.kind, 'image');
+  assert.deepEqual([sprites.get(tag.sprite).scope, sprites.get(tag.sprite).path], ['screen', 'Event/tag_hot.png']);
+  assert.ok(result.warnings.some((w) => /override/.test(w.message)));
+
+  // Chọn thẳng component -> chỉ sprite dùng chung, không có prefab
+  const only = JSON.parse((await exportUnity([label], { fileName: 'x', fileId: 'F' })).json);
+  assert.deepEqual([only.prefabs.length, only.sprites.map((s) => [s.path, s.scope, s.slot])], [0, [['tag.png', 'shared', 'comp_k-tag']]]);
 });

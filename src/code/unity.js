@@ -4,14 +4,14 @@
 //  - Frame "Common" của dự án   -> sprite dùng chung (frame con = thư mục con), layer cùng tên trong CÙNG dự án dùng lại sprite này
 //  - Frame tính năng            -> thư mục; mỗi frame con = 1 prefab <Tính năng>/<Phần> (không có thư mục dự án)
 //  - Frame có nội dung          -> prefab <Tên>
-//  - Component phức tạp         -> prefab Components/<tên>
+//  - Component                  -> 1 sprite dùng chung (không dựng prefab)
 //  - Text: xuất mọi text (trừ demo_*). Tuỳ chọn txtOnly (đang tắt): chỉ xuất text tên txt_*
 //
 // Ánh xạ trong prefab:
 //  - Group / Frame con          -> GameObject rỗng (Frame có nền -> Image, clip -> RectMask2D)
 //  - Ảnh thường                 -> Image, sprite = ảnh gốc trong Figma (không render lại, không mất chất lượng)
-//  - Instance của component 1 ảnh (ảnh -> component, component dùng chung từ PSD) -> Image dùng chung 1 sprite
-//  - Instance của component phức tạp -> prefab lồng (nested prefab)
+//  - Instance của component    -> Image dùng chung 1 sprite: ảnh gốc nếu component chỉ là 1 ảnh, còn lại render cả component
+//    (instance có chỉnh sửa bên trong -> ảnh riêng của instance)
 //  - Text, vector, hình có stroke/bo góc/effect -> render thành PNG (sprite riêng)
 //  - Constraints -> anchor của RectTransform; opacity của group/frame -> CanvasGroup
 //
@@ -41,7 +41,6 @@ export const VERSION = 1;
 
 const PREVIEW_NAME = '_PSD preview';
 const SHARED_SECTION_KEY = '__psd_shared__'; // section plugin tự tạo trên page Shared (src/code/main.js)
-const VECTORISH = new Set(['VECTOR', 'BOOLEAN_OPERATION', 'ELLIPSE', 'RECTANGLE', 'STAR', 'LINE', 'POLYGON', 'GROUP']);
 const CONTAINERS = new Set(['FRAME', 'GROUP', 'COMPONENT', 'COMPONENT_SET']);
 
 const errorMessage = (err) => String(err && err.message ? err.message : err);
@@ -86,12 +85,45 @@ function textProblem(node) {
 const isPlainImage = (n) => Boolean(singleImageFill(n)) && isClean(n);
 const isPlainSolid = (n) => Boolean(singleSolidFill(n)) && isClean(n);
 
-/** Component chỉ gồm vector (icon SVG...) -> render 1 sprite cho cả component. */
-function isAllVector(comp) {
-  if (!hasChildren(comp)) return false;
-  const ok = (n) =>
-    VECTORISH.has(n.type) && !fillsOf(n).some((p) => p.type === 'IMAGE') && (!('children' in n) || n.children.every(ok));
-  return comp.children.every(ok) && !fillsOf(comp).some((p) => p.type === 'IMAGE');
+/**
+ * Ảnh gốc thể hiện được cả component (không cần render lại): component chính là 1 ảnh, hoặc chỉ bọc đúng 1 ảnh
+ * phủ kín (Create component từ 1 layer ảnh). Không có -> null (render cả component).
+ */
+function soleImage(comp) {
+  if (isPlainImage(comp)) return comp;
+  if (!hasChildren(comp) || fillsOf(comp).length || strokesOf(comp).length || effectsOf(comp).length || !noCorners(comp)) return null;
+  const kids = comp.children.filter((c) => c.visible !== false);
+  const c = kids.length === 1 ? kids[0] : null;
+  if (!c || c.type !== 'RECTANGLE' || !isPlainImage(c) || c.opacity < 1) return null;
+  const fill = singleImageFill(c);
+  if (fill.opacity != null && fill.opacity < 1) return null;
+  if (c.blendMode && c.blendMode !== 'NORMAL' && c.blendMode !== 'PASS_THROUGH') return null;
+  const a = absBox(comp);
+  const b = absBox(c);
+  const near = (x, y) => Math.abs(x - y) <= 0.5;
+  return near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && Math.abs(b.rotation) < 0.01 && !b.mirrored ? c : null;
+}
+
+/** Tên các text bên trong (để báo: text nằm trong ảnh, dev không đổi được nội dung). */
+function textsIn(node) {
+  const out = [];
+  const walk = (n) => {
+    for (const c of n.children || []) {
+      if (c.type === 'TEXT' && c.visible !== false) out.push(c.name);
+      else if (c.type !== 'INSTANCE') walk(c);
+    }
+  };
+  walk(node);
+  return out;
+}
+
+/** Instance có chỉnh sửa bên trong (đổi chữ, ẩn/hiện layer con…) -> hình khác component gốc. */
+function hasInnerOverrides(node) {
+  try {
+    return Boolean(node.overrides && node.overrides.some((o) => o.id !== node.id));
+  } catch (err) {
+    return false; // API cũ không có overrides
+  }
 }
 
 function componentName(comp) {
@@ -138,8 +170,7 @@ class Exporter {
     this.sprites = new Map(); // key -> {key, path, bytes}
     this.pathOwners = new Map();
     this.prefabPaths = new Map();
-    this.prefabs = []; // theo thứ tự phụ thuộc: component trước, màn dùng nó sau
-    this.components = new Map(); // id component -> key prefab
+    this.prefabs = [];
     this.componentSprites = new Map(); // id component -> key sprite
     this.warnings = [];
     this.textCount = 0;
@@ -231,14 +262,26 @@ class Exporter {
     return out;
   }
 
-  async componentPrefab(comp) {
-    if (this.components.has(comp.id)) return this.components.get(comp.id);
-    const key = this.componentId(comp);
-    this.components.set(comp.id, key); // đặt trước khi dựng để không dựng lại
-    const name = componentName(comp);
-    const path = this.uniquePrefabPath(`Components/${assetPath(name)}`, key);
-    this.prefabs.push(await this.buildPrefab(comp, { key, name, kind: 'component', path, folder: this.sharedPath(comp) }));
-    return key;
+  /**
+   * Component -> 1 sprite dùng chung (component không dựng thành prefab): ảnh gốc nếu component chỉ là 1 ảnh,
+   * còn lại render cả component thành PNG. Slot theo component: đổi ảnh / chuyển thư mục vẫn cập nhật đúng file.
+   */
+  async componentSprite(main, path = this.sharedPath(main)) {
+    if (this.componentSprites.has(main.id)) return this.componentSprites.get(main.id);
+    const target = { slot: this.componentId(main), shared: true };
+    const img = soleImage(main);
+    let sprite;
+    if (img && (await this.imageFits(img))) {
+      sprite = await this.imageSprite(singleImageFill(img).imageHash, path, target);
+    } else {
+      sprite = await this.rasterSprite(main, path, target);
+      const texts = textsIn(main);
+      if (texts.length) {
+        this.warn(main, `Component có text (${texts.slice(0, 3).join(', ')}${texts.length > 3 ? '…' : ''}): chữ nằm luôn trong ảnh, dev không đổi được nội dung`);
+      }
+    }
+    this.componentSprites.set(main.id, sprite);
+    return sprite;
   }
 
   /** Prefab màn hình: <thư mục>/<tên frame>, sprite riêng của màn nằm trong thư mục cùng đường dẫn. */
@@ -263,10 +306,12 @@ class Exporter {
     const target = { slot, shared: true };
     const path = assetPath(entry.path);
     let sprite;
-    if (main && isPlainImage(main) && (await this.imageFits(main))) {
+    if (main && main.type === 'COMPONENT') {
+      sprite = await this.componentSprite(main, path);
+    } else if (main && isPlainImage(main) && (await this.imageFits(main))) {
       sprite = await this.imageSprite(singleImageFill(main).imageHash, path, target);
     } else {
-      sprite = await this.rasterSprite(n.type === 'COMPONENT_SET' ? main : n, path, target);
+      sprite = await this.rasterSprite(n, path, target);
     }
     this.commonSprites.set(n.id, sprite);
     return sprite;
@@ -286,11 +331,9 @@ class Exporter {
     const entry = this.common.index.get(shareName(node.name));
     if (!entry) return null;
     if (node.type === 'INSTANCE') {
-      // Instance của component trong Common / component phức tạp -> đi đường component như cũ.
+      // Instance của component nằm trong Common -> sprite của chính component đó (thư mục theo cây Common).
       const main = await node.getMainComponentAsync();
-      if (main && (commonDirOf(main.parent && main.parent.type === 'COMPONENT_SET' ? main.parent : main) || !(isPlainImage(main) || isAllVector(main)))) {
-        return null;
-      }
+      if (main && commonDirOf(main.parent && main.parent.type === 'COMPONENT_SET' ? main.parent : main)) return null;
     }
     return entry;
   }
@@ -331,14 +374,13 @@ class Exporter {
         this.warn(entry.node, `Bỏ qua ảnh: ${errorMessage(err)}`);
       }
     }
-    for (const comp of this.common.components) if (inside(comp)) await this.componentPrefab(comp);
     return count;
   }
 
   async buildPrefab(root, meta) {
     // Component có thể được dựng lồng trong lúc dựng màn -> lưu / trả lại ngữ cảnh.
     const outer = this.ctx;
-    this.ctx = { key: meta.key, shared: meta.kind === 'component', root };
+    this.ctx = { key: meta.key, shared: false, root };
     try {
       return await this.buildPrefabNodes(root, meta);
     } finally {
@@ -434,6 +476,7 @@ class Exporter {
       if ('blendMode' in node && node.blendMode !== 'NORMAL' && node.blendMode !== 'PASS_THROUGH') {
         this.warn(node, `Blend mode ${node.blendMode}: uGUI không hỗ trợ, hiển thị như Normal`);
       }
+      if (node.type === 'COMPONENT') return await this.componentImage(node, node, parent, parentBox, nodes);
       if (CONTAINERS.has(node.type)) return await this.container(node, parent, parentBox, nodes, folder);
       if (node.type === 'INSTANCE') return await this.instance(node, parent, parentBox, nodes, folder);
       if (node.type === 'RECTANGLE' && isPlainImage(node)) return await this.image(node, parent, parentBox, nodes, folder);
@@ -594,56 +637,25 @@ class Exporter {
       this.warn(node, 'Không tìm thấy component gốc: xuất thành ảnh');
       return this.raster(node, parent, parentBox, nodes, folder);
     }
+    if (hasInnerOverrides(node)) {
+      this.warn(node, 'Instance có chỉnh sửa bên trong (override): xuất ảnh riêng, không dùng chung sprite của component');
+      return this.raster(node, parent, parentBox, nodes, folder);
+    }
+    return this.componentImage(node, main, parent, parentBox, nodes);
+  }
+
+  /** Instance (hoặc component đặt trong màn) -> Image dùng chung sprite của component. */
+  async componentImage(node, main, parent, parentBox, nodes) {
     const box = absBox(node);
     if (box.mirrored) this.warn(node, 'Bị lật (flip): bỏ qua');
-
-    // Component chỉ là 1 ảnh / chỉ gồm vector -> Image dùng chung 1 sprite (đặt theo tên component).
-    let sprite = null;
-    if (isPlainImage(main)) {
-      sprite = await this.imageSprite(singleImageFill(main).imageHash, this.sharedPath(main), { slot: this.componentId(main), shared: true });
-    } else if (isAllVector(main)) {
-      sprite = this.componentSprites.get(main.id);
-      if (!sprite) {
-        sprite = await this.rasterSprite(main, this.sharedPath(main), { slot: this.componentId(main), shared: true });
-        this.componentSprites.set(main.id, sprite);
-      }
-    }
-    if (sprite) {
-      const def = this.baseDef(node, parent);
-      def.kind = 'image';
-      def.image = true;
-      def.sprite = sprite;
-      const fill = singleImageFill(node); // Fill Opacity được override trên instance
-      def.color = { ...WHITE, a: round((fill && fill.opacity != null ? fill.opacity : 1) * node.opacity) };
-      if (effectsOf(node).length) this.warn(node, 'Effect của instance bị bỏ qua (sprite dùng chung)');
-      this.place(def, box, parentBox, node.constraints);
-      nodes.push(def);
-      return;
-    }
-
-    // Component phức tạp -> prefab lồng.
     const def = this.baseDef(node, parent);
-    def.kind = 'prefab';
-    def.prefab = await this.componentPrefab(main);
-    def.alpha = round(node.opacity);
-    const sx = box.w / main.width;
-    const sy = box.h / main.height;
-    if (Math.abs(sx - sy) <= 0.01 * Math.max(sx, sy) && Math.abs(sx - 1) > 0.001) {
-      // Instance được scale đều (kéo Shift / rescale): giữ kích thước component, dùng localScale.
-      const cx = box.x + box.w / 2;
-      const cy = box.y + box.h / 2;
-      this.place(def, { ...box, x: cx - main.width / 2, y: cy - main.height / 2, w: main.width, h: main.height }, parentBox, node.constraints);
-      def.scale = { x: round(sx), y: round(sy) };
-    } else {
-      this.place(def, box, parentBox, node.constraints);
-    }
-    try {
-      if (node.overrides && node.overrides.some((o) => o.id !== node.id)) {
-        this.warn(node, 'Instance có chỉnh sửa bên trong (override): prefab lồng dùng bản gốc của component');
-      }
-    } catch (err) {
-      // API cũ không có overrides
-    }
+    def.kind = 'image';
+    def.image = true;
+    def.sprite = await this.componentSprite(main);
+    const fill = node !== main ? singleImageFill(node) : null; // Fill Opacity được override trên instance
+    def.color = { ...WHITE, a: round((fill && fill.opacity != null ? fill.opacity : 1) * node.opacity) };
+    if (node !== main && effectsOf(node).length) this.warn(node, 'Effect của instance bị bỏ qua (sprite dùng chung)');
+    this.place(def, box, parentBox, node.constraints);
     nodes.push(def);
   }
 }
@@ -705,10 +717,10 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
     if (progress) progress(i, units.length, node.name);
     useScope(project);
     if (kind === 'common') commonCount += await ex.exportCommon(node);
-    else if (kind === 'component') await ex.componentPrefab(node);
+    else if (kind === 'component') await ex.componentSprite(node);
     else if (kind === 'instance') {
       const main = await node.getMainComponentAsync();
-      if (main) await ex.componentPrefab(main);
+      if (main) await ex.componentSprite(main);
       else ex.warn(node, 'Không tìm thấy component gốc, bỏ qua');
     } else await ex.screenPrefab(node, folder);
   }

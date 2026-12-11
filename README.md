@@ -151,7 +151,7 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 2. **Lần đầu** chọn 4 thư mục. Lựa chọn được nhớ riêng cho từng project.
    | Ô | Chứa |
    |---|---|
-   | **Prefab** | `Leaderboard/Leaderboard_tab_1.prefab`, `Home.prefab`, `Components/<component>.prefab` |
+   | **Prefab** | `Leaderboard/Leaderboard_tab_1.prefab`, `Home.prefab` (component không thành prefab, chỉ là sprite) |
    | **Sprite** | ảnh riêng của từng màn: `Leaderboard/Leaderboard_tab_1/<layer>.png` |
    | **Sprite dùng chung** | ảnh trong frame Common: `Btn/btn_red.png` (frame con của Common = thư mục con). Chọn thư mục đã có các thư mục con `Btn/`, `Icon_main/`… |
    | **Material (TMP)** | material viền / bóng của TextMeshPro |
@@ -233,7 +233,7 @@ Figma (page)                           Unity (project của Warrior — không c
 │  │  │  └─ btn_green                    btn_green.png
 │  │  ├─ Icon_main                     Icon_main/ …
 │  │  ├─ _Unsorted (plugin tự tạo)     _Unsorted/ …
-│  │  └─ popup_frame (component phức tạp) → Prefab/Components/popup_frame.prefab
+│  │  └─ popup_frame (component nhiều layer) popup_frame.png (render cả component)
 │  ├─ Leaderboard     (tính năng)      ── Prefab ──                         ── Sprite ──
 │  │  ├─ Leaderboard_tab_1 (phần)      Leaderboard/Leaderboard_tab_1.prefab  Leaderboard/Leaderboard_tab_1/*.png
 │  │  └─ Leaderboard_tab_2             Leaderboard/Leaderboard_tab_2.prefab  Leaderboard/Leaderboard_tab_2/*.png
@@ -247,7 +247,7 @@ Figma (page)                           Unity (project của Warrior — không c
 | Frame | Nhận ra khi | Thành |
 |---|---|---|
 | **Dự án** | Nằm thẳng trên page (hoặc trong section) **và** có frame `Common` bên trong, hoặc do plugin tạo khi import PSD | Không sinh gì riêng; chỉ là phạm vi: ảnh dùng chung / Common **không dùng chéo giữa các dự án** |
-| **`Common`** (không phân biệt hoa thường) | Nằm thẳng trong dự án | Chỉ sinh **sprite dùng chung**. Frame con = thư mục con (lồng nhiều cấp được); ảnh nằm thẳng trong Common → `_Unsorted/`. Component phức tạp trong Common → prefab `Components/…`. Text trong Common bỏ qua |
+| **`Common`** (không phân biệt hoa thường) | Nằm thẳng trong dự án | Chỉ sinh **sprite dùng chung**. Frame con = thư mục con (lồng nhiều cấp được); ảnh nằm thẳng trong Common → `_Unsorted/`. Component (kể cả nhiều layer) = 1 ảnh. Text nằm thẳng trong Common bỏ qua |
 | **Tính năng** | Nằm thẳng trong dự án; do plugin tạo, hoặc **mọi** layer con là frame (trừ `demo_*`) | **Thư mục**: mỗi frame con trực tiếp = 1 prefab `<Tính năng>/<Phần>` |
 | **Phần** (màn) | Frame con của tính năng; frame dựng từ PSD luôn là màn | **1 prefab**. Frame lồng bên trong = GameObject (không tách prefab) |
 
@@ -409,7 +409,7 @@ Thêm vài lưu ý kỹ thuật:
 **Thư mục.** Thư mục chọn trong cửa sổ chỉ dùng cho asset **mới**:
 - Asset đã import trước được nhận theo id (label `FigmaToUnity` + id lưu trong file `.meta`). Vì vậy dev có thể **di chuyển / đổi tên**
   prefab, sprite, material thoải mái:
-  - lần import sau vẫn cập nhật đúng file đó, prefab lồng vẫn trỏ đúng;
+  - lần import sau vẫn cập nhật đúng file đó;
   - không sinh bản trùng, kể cả khi lần sau chọn thư mục khác.
 - Muốn tạo lại ở thư mục mới: xoá asset cũ trước.
 - Id của từng loại asset:
@@ -427,7 +427,7 @@ Thêm vài lưu ý kỹ thuật:
 
 Ngoài ra:
 - Tên nhóm khớp **không phân biệt hoa thường** với thư mục con có sẵn (`button` → dùng `Button/` đã có). Chưa có thì tạo mới.
-- Ảnh bên trong component phức tạp: `<nhóm>/<tên component>/<layer>.png`. Prefab component vẫn ở `Prefab/Components/`.
+- Component nhiều layer được render thành **1 ảnh** `<nhóm>/<tên component>.png` (không tách ảnh con, không dựng prefab).
 - Không bao giờ ghi đè sprite của layer / component khác: trùng tên file thì thêm hậu tố `_2`, `_3`…
 
 **Ánh xạ Figma → uGUI**
@@ -437,8 +437,9 @@ Ngoài ra:
 | Group / frame con | GameObject + RectTransform. Frame có nền màu / ảnh → `Image`; frame clip → `RectMask2D` |
 | Ảnh thường | `Image`, sprite = **ảnh gốc** trong Figma (không render lại) → `<Sprite>/<thư mục>/<màn>/<layer>.png` |
 | Layer trùng tên ảnh trong `Common` | `Image` dùng **sprite Common** `<Sprite dùng chung>/<thư mục Common>/<tên>.png` |
-| Instance của component 1 ảnh (tab Ảnh → Component, component dùng chung từ PSD) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png` |
-| Instance của component phức tạp | **Prefab lồng** `<Prefab>/Components/<tên component>`; scale đều → `localScale` |
+| Instance của component (mọi loại) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png`. **Component không thành prefab.** Component chỉ là 1 ảnh (kể cả component bọc đúng 1 layer ảnh) → ảnh gốc; component nhiều layer → render cả component thành PNG |
+| Instance có chỉnh sửa bên trong (đổi chữ, ẩn layer con…) | Ảnh **riêng** của instance (render lại, sprite của màn), có cảnh báo |
+| Component có text bên trong | Chữ nằm luôn trong ảnh (dev không đổi được nội dung), có cảnh báo. Text cần đổi nội dung thì để ngoài component |
 | Text (trừ `demo_*`) | **TextMeshProUGUI** hoặc **Text** (Legacy) tuỳ lựa chọn, hoặc ảnh |
 | Vector, hình có stroke / bo góc / effect | Render thành PNG (sprite riêng) |
 | Constraints (Left / Right / Center / Left & Right / Scale) | Anchor của RectTransform. Group không có constraints → dùng constraints chung của các con |
