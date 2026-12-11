@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   rectTransform,
+  padBox,
   stretchRoot,
   centeredRoot,
   commonConstraints,
@@ -97,4 +98,19 @@ test('imageExt / bytesHash / claimPath', () => {
   assert.equal(claimPath(owners, 'Screens/Home/bg', 'png', 'k1'), 'Screens/Home/bg.png');
   assert.equal(claimPath(owners, 'Screens/Home/BG', 'png', 'k2'), 'Screens/Home/BG_2.png');
   assert.equal(claimPath(owners, 'Screens/Home/bg', 'png', 'k1'), 'Screens/Home/bg.png');
+});
+
+test('padBox: nới khung theo phần ảnh tràn ra ngoài, scale theo instance, xoay đúng trục', () => {
+  const r = (b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Math.round(v * 1000) / 1000 + 0]));
+  const pad = { left: 10, top: 20, right: 20, bottom: 10, w: 100, h: 80 };
+  // cùng kích thước component
+  assert.deepEqual(r(padBox({ x: 100, y: 200, w: 100, h: 80, rotation: 0 }, pad)), { x: 90, y: 180, w: 130, h: 110, rotation: 0 });
+  // instance x2 -> phần tràn x2
+  assert.deepEqual(r(padBox({ x: 0, y: 0, w: 200, h: 160, rotation: 0 }, pad)), { x: -20, y: -40, w: 260, h: 220, rotation: 0 });
+  // ảnh render nhỏ hơn khung (khung có vùng trống)
+  const inner = { left: -10, top: -10, right: -10, bottom: -10, w: 100, h: 80 };
+  assert.deepEqual(r(padBox({ x: 0, y: 0, w: 100, h: 80, rotation: 0 }, inner)), { x: 10, y: 10, w: 80, h: 60, rotation: 0 });
+  // xoay 90° ngược chiều kim đồng hồ: phần tràn bên phải (trục local) nằm phía trên màn hình -> tâm dịch lên
+  const right = { left: 0, top: 0, right: 20, bottom: 0, w: 100, h: 80 };
+  assert.deepEqual(r(padBox({ x: 0, y: 0, w: 100, h: 80, rotation: 90 }, right)), { x: -10, y: -10, w: 120, h: 80, rotation: 90 });
 });

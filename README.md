@@ -194,6 +194,7 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 | Layer không dùng ảnh Common của dự án khác | Đúng quy tắc: mỗi dự án chỉ dùng `Common` của chính nó. Cần dùng thì copy ảnh sang `Common` của dự án này |
 | Frame dự án tạo tay bị xuất thành 1 prefab / thư mục | Frame dự án cần có frame `Common` bên trong (hoặc do plugin tạo khi import PSD) |
 | Ra 1 prefab `Leaderboard` thay vì từng tab | Frame `Leaderboard` có layer không phải frame (ảnh, text, group…) → chỉ là thư mục khi **mọi** layer con là frame |
+| Ảnh component trong Unity nhỏ hơn / lệch so với Figma | Component có layer con, bóng hoặc viền tràn ra ngoài khung (khung 902×940 nhưng tiêu đề, nút X lòi ra ngoài). Bản plugin cũ nén cả ảnh vào khung component → xuất lại JSON bằng bản mới, dev bấm **Import lại**. Khung `Image` trong Unity sẽ lớn hơn khung Figma, bằng đúng vùng ảnh |
 | Nút / khung bị méo góc khi giãn trong Unity | Làm **component 9-slice** trong Figma ([cách dựng](docs/dat-ten-layer.md#11-ảnh-giãn-được-9-slice-nút-khung-thanh)). Cảnh báo *"không ra lưới 9-slice"* → sửa mảnh theo lý do trong cảnh báo (mảnh lệch cột, mảnh Center, có text…) |
 | Sprite có hậu tố `_2` | Trùng tên file với sprite của layer / component khác → đặt tên layer khác nhau |
 | Có prefab `Home_2` | Có 2 frame cùng tên trong cùng thư mục khi xuất → xoá frame cũ trong Figma |
@@ -438,7 +439,7 @@ Ngoài ra:
 | Group / frame con | GameObject + RectTransform. Frame có nền màu / ảnh → `Image`; frame clip → `RectMask2D` |
 | Ảnh thường | `Image`, sprite = **ảnh gốc** trong Figma (không render lại) → `<Sprite>/<thư mục>/<màn>/<layer>.png` |
 | Layer trùng tên ảnh trong `Common` | `Image` dùng **sprite Common** `<Sprite dùng chung>/<thư mục Common>/<tên>.png` |
-| Instance của component (mọi loại) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png`. **Component không thành prefab.** Component chỉ là 1 ảnh (kể cả component bọc đúng 1 layer ảnh) → ảnh gốc; component nhiều layer → render cả component thành PNG |
+| Instance của component (mọi loại) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png`. **Component không thành prefab.** Component chỉ là 1 ảnh (kể cả component bọc đúng 1 layer ảnh) → ảnh gốc; component nhiều layer → render cả component thành PNG. Phần **tràn ra ngoài khung** component (tiêu đề, nút X, bóng, viền) nằm trong ảnh, nên khung `Image` được nới ra cho vừa ảnh (lớn hơn khung component trong Figma, co giãn theo instance) |
 | Instance có chỉnh sửa bên trong (đổi chữ, ẩn layer con…) | Ảnh **riêng** của instance (render lại, sprite của màn), có cảnh báo |
 | Component có text bên trong | Chữ nằm luôn trong ảnh (dev không đổi được nội dung), có cảnh báo. Text cần đổi nội dung thì để ngoài component |
 | Component 9-slice (nhiều mảnh ảnh; cạnh / giữa đặt constraints Left & Right, Top & Bottom) | 1 sprite có **border** lấy theo bề rộng / cao các mảnh, `Image` **Sliced**: instance kéo giãn không méo góc. Kéo giãn instance không tính là chỉnh sửa bên trong. Lưới lệch → cảnh báo, xuất ảnh thường. Cách dựng: [docs/dat-ten-layer.md](docs/dat-ten-layer.md#11-ảnh-giãn-được-9-slice-nút-khung-thanh) |

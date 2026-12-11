@@ -576,3 +576,30 @@ test('component 9-slice (mảnh ảnh + constraints Stretch) -> sprite có borde
   assert.deepEqual([b.path, b.border], ['btn_bad.png', { x: 0, y: 0, z: 0, w: 0 }]);
   assert.ok(result.warnings.some((w) => /btn_bad/.test(w.node) && /không ra lưới 9-slice/.test(w.message) && /Center/.test(w.message)));
 });
+
+test('component có phần tràn ra ngoài khung (tiêu đề, nút X, bóng) -> Image phủ cả phần tràn, không nén ảnh vào khung', async () => {
+  const X = 20000;
+  // Popup khung 100×80: tiêu đề lòi lên trên 20, nút X lòi sang phải 20, bóng lệch trái 10 -> ảnh render 130×110
+  const popup = node(
+    'COMPONENT',
+    { name: 'popup_failed', key: 'k-popup', ax: X, ay: 0, width: 100, height: 80, exportAsync: async () => solidPng(130, 110, [9, 9, 9, 255]) },
+    [
+      node('RECTANGLE', { name: 'bg', ax: X, ay: 0, width: 100, height: 80, fills: solid(1, 1, 0.8) }),
+      node('RECTANGLE', { name: 'title', ax: X + 10, ay: -20, width: 80, height: 30, fills: imageFill('h-icon') }),
+      node('RECTANGLE', { name: 'btn_close', ax: X + 90, ay: -10, width: 30, height: 30, fills: imageFill('h-ok') }),
+    ],
+  );
+  popup.absoluteRenderBounds = { x: X - 10, y: -20, width: 130, height: 110 };
+  const screen = node('FRAME', { name: 'Game', ax: 0, ay: 0, width: 800, height: 600 }, [
+    instance(popup, { name: 'popup', ax: 100, ay: 100, width: 100, height: 80 }),
+    instance(popup, { name: 'popup_big', ax: 300, ay: 100, width: 200, height: 160 }), // scale x2
+  ]);
+  const result = await exportUnity([screen], { fileName: 'x', fileId: 'F' });
+  const prefab = JSON.parse(result.json).prefabs[0];
+  const a = byNameIn(prefab, 'popup');
+  const big = byNameIn(prefab, 'popup_big');
+  assert.equal(a.sprite, big.sprite, 'vẫn dùng chung 1 sprite');
+  // Neo trên-trái: offsetMin = (trái, -dưới), offsetMax = (phải, -trên)
+  assert.deepEqual([a.offsetMin, a.offsetMax], [{ x: 90, y: -190 }, { x: 220, y: -80 }], 'khung 130×110, lệch trái 10, trên 20');
+  assert.deepEqual([big.offsetMin, big.offsetMax], [{ x: 280, y: -280 }, { x: 540, y: -60 }], 'instance x2: 260×220, lệch trái 20, trên 40');
+});

@@ -11,7 +11,8 @@
 //  - Group / Frame con          -> GameObject rỗng (Frame có nền -> Image, clip -> RectMask2D)
 //  - Ảnh thường                 -> Image, sprite = ảnh gốc trong Figma (không render lại, không mất chất lượng)
 //  - Instance của component    -> Image dùng chung 1 sprite: ảnh gốc nếu component chỉ là 1 ảnh, còn lại render cả component
-//    (instance có chỉnh sửa bên trong -> ảnh riêng của instance)
+//    (instance có chỉnh sửa bên trong -> ảnh riêng của instance). Ảnh render gồm cả phần tràn ra ngoài khung component
+//    (layer con lòi ra, bóng, viền) -> khung Image nới theo phần tràn đó (padBox), không nén ảnh vào khung component
 //  - Component 9-slice (nhiều mảnh ảnh + constraints Stretch, src/code/nine-slice.js) -> sprite có border, Unity dùng Image Sliced
 //  - Text, vector, hình có stroke/bo góc/effect -> render thành PNG (sprite riêng)
 //  - Constraints -> anchor của RectTransform; opacity của group/frame -> CanvasGroup
@@ -20,6 +21,7 @@
 import {
   round,
   rectTransform,
+  padBox,
   stretchRoot,
   centeredRoot,
   commonConstraints,
@@ -183,6 +185,19 @@ function renderBox(node) {
   return { x: b.x, y: b.y, w: b.width, h: b.height, rotation: 0, mirrored: false };
 }
 
+/**
+ * Phần ảnh render (exportAsync mặc định) lệch so với khung node: layer con tràn ra, bóng, viền ngoài…
+ * {left, top, right, bottom} (px, dương = tràn ra) + {w, h} của khung; null nếu khớp khung hoặc không đo được (node xoay / lật).
+ */
+function renderPad(node) {
+  const r = node.absoluteRenderBounds;
+  const b = absBox(node);
+  if (!r || Math.abs(b.rotation) > 0.01 || b.mirrored) return null;
+  const pad = { left: b.x - r.x, top: b.y - r.y, right: r.x + r.width - (b.x + b.w), bottom: r.y + r.height - (b.y + b.h) };
+  if (Object.values(pad).every((v) => Math.abs(v) < 0.5)) return null;
+  return { ...pad, w: b.w, h: b.h };
+}
+
 function nodePath(node) {
   const parts = [];
   for (let n = node; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) parts.unshift(n.name);
@@ -206,6 +221,7 @@ class Exporter {
     this.prefabPaths = new Map();
     this.prefabs = [];
     this.componentSprites = new Map(); // id component -> key sprite
+    this.pads = new Map(); // id component -> phần ảnh render tràn ra ngoài khung (renderPad), không có = khớp khung
     this.slices = new Map(); // id component -> border 9-slice (null = không phải)
     this.sliceCount = 0;
     this.warnings = [];
@@ -316,7 +332,10 @@ class Exporter {
     } else if (img && (await this.imageFits(img))) {
       sprite = await this.imageSprite(singleImageFill(img).imageHash, path, target);
     } else {
+      // Ảnh render gồm cả phần tràn ra ngoài khung: nhớ lại để Image trong màn phủ đúng ảnh (componentImage).
       sprite = await this.rasterSprite(main, path, target);
+      const pad = renderPad(main);
+      if (pad) this.pads.set(main.id, pad);
       const texts = textsIn(main);
       if (texts.length) {
         this.warn(main, `Component có text (${texts.slice(0, 3).join(', ')}${texts.length > 3 ? '…' : ''}): chữ nằm luôn trong ảnh, dev không đổi được nội dung`);
@@ -710,7 +729,9 @@ class Exporter {
     const fill = node !== main ? singleImageFill(node) : null; // Fill Opacity được override trên instance
     def.color = { ...WHITE, a: round((fill && fill.opacity != null ? fill.opacity : 1) * node.opacity) };
     if (node !== main && effectsOf(node).length) this.warn(node, 'Effect của instance bị bỏ qua (sprite dùng chung)');
-    this.place(def, box, parentBox, node.constraints);
+    // Sprite render cả phần tràn ngoài khung component -> nới khung Image theo đó (scale theo instance).
+    const pad = this.pads.get(main.id);
+    this.place(def, pad ? padBox(box, pad) : box, parentBox, node.constraints);
     nodes.push(def);
   }
 }

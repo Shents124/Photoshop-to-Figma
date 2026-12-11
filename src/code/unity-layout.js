@@ -44,6 +44,30 @@ export function rectTransform(box, parent, constraints = {}) {
   };
 }
 
+/**
+ * Khung node nới theo phần ảnh render tràn ra ngoài khung (layer con lòi ra, bóng, viền…), để Image phủ đúng ảnh.
+ * @param {{x: number, y: number, w: number, h: number, rotation: number}} box khung chưa xoay (góc trên-trái) + góc xoay (độ, dương = ngược chiều kim đồng hồ)
+ * @param {{left: number, top: number, right: number, bottom: number, w: number, h: number}} pad phần tràn đo trên component gốc
+ *   (dương = tràn ra, âm = ảnh render nhỏ hơn khung); w, h = khung component gốc -> scale theo kích thước instance
+ */
+export function padBox(box, pad) {
+  const sx = pad.w > 0 ? box.w / pad.w : 1;
+  const sy = pad.h > 0 ? box.h / pad.h : 1;
+  const l = pad.left * sx;
+  const r = pad.right * sx;
+  const t = pad.top * sy;
+  const b = pad.bottom * sy;
+  const w = box.w + l + r;
+  const h = box.h + t + b;
+  // Tâm dịch theo trục local của node, xoay về toạ độ Figma (y hướng xuống).
+  const dx = (r - l) / 2;
+  const dy = (b - t) / 2;
+  const a = (-(box.rotation || 0) * Math.PI) / 180;
+  const cx = box.x + box.w / 2 + dx * Math.cos(a) - dy * Math.sin(a);
+  const cy = box.y + box.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+  return { ...box, x: cx - w / 2, y: cy - h / 2, w, h };
+}
+
 /** Gốc prefab màn hình: giãn kín Canvas/cha. */
 export function stretchRoot() {
   return { anchorMin: v2(0, 0), anchorMax: v2(1, 1), offsetMin: v2(0, 0), offsetMax: v2(0, 0) };
