@@ -68,6 +68,28 @@ export function padBox(box, pad) {
   return { ...box, x: cx - w / 2, y: cy - h / 2, w, h };
 }
 
+/** Kích thước ảnh PNG đọc từ header IHDR (không cần giải mã); không phải PNG -> null. */
+export function pngSize(bytes) {
+  if (!bytes || bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return null;
+  const u32 = (i) => ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
+  return { width: u32(16), height: u32(20) };
+}
+
+/**
+ * Khung ảnh export trên canvas (không xoay): kích thước = đúng file PNG Figma xuất ra (Export PNG 1x), tâm = tâm vùng render.
+ * Vùng render (absoluteRenderBounds) có thể lệch với ảnh export (bóng nhiều lớp của layer con, làm tròn pixel),
+ * nên kích thước tin theo file PNG; không có size -> dùng vùng render.
+ * @param {{x: number, y: number, width: number, height: number}} bounds
+ * @param {{width: number, height: number} | null} size
+ */
+export function exportBox(bounds, size) {
+  const w = size ? size.width : bounds.width;
+  const h = size ? size.height : bounds.height;
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  return { x: cx - w / 2, y: cy - h / 2, w, h, rotation: 0, mirrored: false };
+}
+
 /** Gốc prefab màn hình: giãn kín Canvas/cha. */
 export function stretchRoot() {
   return { anchorMin: v2(0, 0), anchorMax: v2(1, 1), offsetMin: v2(0, 0), offsetMax: v2(0, 0) };

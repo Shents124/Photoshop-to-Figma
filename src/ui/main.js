@@ -260,7 +260,6 @@ function renderUnity(r) {
     `Đã xuất ${r.fileName} (${mb} MB): ${r.prefabCount} prefab, ${r.spriteCount} sprite, ${r.textCount} text (${mode})`,
     r.warnings.length ? 'warn' : 'ok',
   );
-  if (r.sliceCount) line(`${r.sliceCount} component 9-slice → sprite có border, Image Sliced`);
   line('Prefab:', 'title');
   for (const p of r.prefabs) line(p);
   if (r.warnings.length) {

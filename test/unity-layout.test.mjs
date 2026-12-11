@@ -1,8 +1,11 @@
 import { test } from 'node:test';
+import { PNG } from 'pngjs';
 import assert from 'node:assert/strict';
 import {
   rectTransform,
   padBox,
+  pngSize,
+  exportBox,
   stretchRoot,
   centeredRoot,
   commonConstraints,
@@ -113,4 +116,13 @@ test('padBox: nới khung theo phần ảnh tràn ra ngoài, scale theo instance
   // xoay 90° ngược chiều kim đồng hồ: phần tràn bên phải (trục local) nằm phía trên màn hình -> tâm dịch lên
   const right = { left: 0, top: 0, right: 20, bottom: 0, w: 100, h: 80 };
   assert.deepEqual(r(padBox({ x: 0, y: 0, w: 100, h: 80, rotation: 90 }, right)), { x: -10, y: -10, w: 120, h: 80, rotation: 90 });
+});
+
+test('pngSize / exportBox: khung ảnh = đúng kích thước file PNG export, tâm theo vùng render', () => {
+  const png = new Uint8Array(PNG.sync.write(new PNG({ width: 902, height: 1017 })));
+  assert.deepEqual(pngSize(png), { width: 902, height: 1017 });
+  assert.equal(pngSize(new Uint8Array([0xff, 0xd8, 0xff])), null, 'không phải PNG');
+  // vùng render 120×100 tại (5, 5), file PNG 130×110 -> nới đều quanh tâm
+  assert.deepEqual(exportBox({ x: 5, y: 5, width: 120, height: 100 }, { width: 130, height: 110 }), { x: 0, y: 0, w: 130, h: 110, rotation: 0, mirrored: false });
+  assert.deepEqual(exportBox({ x: 5, y: 5, width: 120, height: 100 }, null), { x: 5, y: 5, w: 120, h: 100, rotation: 0, mirrored: false });
 });

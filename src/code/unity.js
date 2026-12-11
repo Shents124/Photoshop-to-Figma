@@ -7,14 +7,15 @@
 //  - Component                  -> 1 sprite dùng chung (không dựng prefab)
 //  - Text: xuất mọi text (trừ demo_*). Tuỳ chọn txtOnly (đang tắt): chỉ xuất text tên txt_*
 //
+// Kích thước: mọi sprite là ảnh Figma export ra (exportAsync PNG 1x, như nút Export của Figma), gồm cả bóng / viền /
+// layer con tràn ra ngoài khung. Khung Image = đúng kích thước file PNG export (đọc từ file), tâm theo vùng render.
+//
 // Ánh xạ trong prefab:
 //  - Group / Frame con          -> GameObject rỗng (Frame có nền -> Image, clip -> RectMask2D)
-//  - Ảnh thường                 -> Image, sprite = ảnh gốc trong Figma (không render lại, không mất chất lượng)
-//  - Instance của component    -> Image dùng chung 1 sprite: ảnh gốc nếu component chỉ là 1 ảnh, còn lại render cả component
-//    (instance có chỉnh sửa bên trong -> ảnh riêng của instance). Ảnh render gồm cả phần tràn ra ngoài khung component
-//    (layer con lòi ra, bóng, viền) -> khung Image nới theo phần tràn đó (padBox), không nén ảnh vào khung component
-//  - Component 9-slice (nhiều mảnh ảnh + constraints Stretch, src/code/nine-slice.js) -> sprite có border, Unity dùng Image Sliced
-//  - Text, vector, hình có stroke/bo góc/effect -> render thành PNG (sprite riêng)
+//  - Ảnh, text dạng ảnh, vector, hình có stroke/bo góc/effect -> sprite riêng = ảnh export của layer
+//  - Instance của component    -> Image dùng chung 1 sprite = ảnh export của component. Khung Image = kích thước export
+//    của chính instance (instance giữ kích thước của nó, chỉ tham chiếu sprite của component)
+//    (instance có chỉnh sửa bên trong -> ảnh riêng của instance; kéo giãn instance không tính là chỉnh sửa)
 //  - Constraints -> anchor của RectTransform; opacity của group/frame -> CanvasGroup
 //
 // JSON dạng danh sách phẳng (node có chỉ số cha) để JsonUtility của Unity đọc được.
@@ -22,6 +23,8 @@ import {
   round,
   rectTransform,
   padBox,
+  pngSize,
+  exportBox,
   stretchRoot,
   centeredRoot,
   commonConstraints,
@@ -35,7 +38,6 @@ import {
 import { isDemoName, isTxtName } from '../common/naming.js';
 import { shareName, ASPECT_TOLERANCE } from './shared.js';
 import { resolveUnits, buildCommonIndex, commonDirOf, isCommonFrame, projectOf } from './figma-structure.js';
-import { nineSlice, unityBorder } from './nine-slice.js';
 
 /** Cách xuất TEXT: chữ TextMeshPro, chữ Legacy (UnityEngine.UI.Text) hoặc render thành ảnh. */
 export const TEXT_MODES = ['tmp', 'legacy', 'image'];
@@ -85,28 +87,9 @@ function textProblem(node) {
   return null;
 }
 
-/** Node chỉ là 1 ảnh: dùng thẳng ảnh gốc làm sprite. */
+/** Node chỉ là 1 ảnh (layer ẩn: dùng ảnh gốc, không dựa vào export). */
 const isPlainImage = (n) => Boolean(singleImageFill(n)) && isClean(n);
 const isPlainSolid = (n) => Boolean(singleSolidFill(n)) && isClean(n);
-
-/**
- * Ảnh gốc thể hiện được cả component (không cần render lại): component chính là 1 ảnh, hoặc chỉ bọc đúng 1 ảnh
- * phủ kín (Create component từ 1 layer ảnh). Không có -> null (render cả component).
- */
-function soleImage(comp) {
-  if (isPlainImage(comp)) return comp;
-  if (!hasChildren(comp) || fillsOf(comp).length || strokesOf(comp).length || effectsOf(comp).length || !noCorners(comp)) return null;
-  const kids = comp.children.filter((c) => c.visible !== false);
-  const c = kids.length === 1 ? kids[0] : null;
-  if (!c || c.type !== 'RECTANGLE' || !isPlainImage(c) || c.opacity < 1) return null;
-  const fill = singleImageFill(c);
-  if (fill.opacity != null && fill.opacity < 1) return null;
-  if (c.blendMode && c.blendMode !== 'NORMAL' && c.blendMode !== 'PASS_THROUGH') return null;
-  const a = absBox(comp);
-  const b = absBox(c);
-  const near = (x, y) => Math.abs(x - y) <= 0.5;
-  return near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && Math.abs(b.rotation) < 0.01 && !b.mirrored ? c : null;
-}
 
 /** Tên các text bên trong (để báo: text nằm trong ảnh, dev không đổi được nội dung). */
 function textsIn(node) {
@@ -124,42 +107,20 @@ function textsIn(node) {
 const GEOMETRY_FIELDS = new Set(['width', 'height', 'x', 'y', 'relativeTransform']);
 
 /**
- * Instance có chỉnh sửa bên trong (đổi chữ, ẩn/hiện layer con…) -> hình khác component gốc.
- * ignoreGeometry: component 9-slice, mảnh con đổi kích thước / vị trí khi kéo giãn instance là bình thường.
+ * Instance có chỉnh sửa bên trong (đổi chữ, đổi ảnh, ẩn/hiện layer con…) -> hình khác component gốc.
+ * Instance bị kéo giãn (khác kích thước component): layer con đổi vị trí / kích thước theo constraints là bình thường,
+ * không tính. Cùng kích thước mà layer con bị dời / đổi kích thước -> artist sửa tay, có tính.
  */
-function hasInnerOverrides(node, ignoreGeometry = false) {
+function hasInnerOverrides(node, main) {
+  const resized = Math.abs(node.width - main.width) > 0.5 || Math.abs(node.height - main.height) > 0.5;
   try {
     if (!node.overrides) return false;
     return node.overrides.some(
-      (o) => o.id !== node.id && (!ignoreGeometry || !o.overriddenFields || o.overriddenFields.some((f) => !GEOMETRY_FIELDS.has(f))),
+      (o) => o.id !== node.id && (!resized || !o.overriddenFields || o.overriddenFields.some((f) => !GEOMETRY_FIELDS.has(f))),
     );
   } catch (err) {
     return false; // API cũ không có overrides
   }
-}
-
-/**
- * Component 9-slice: {border} | {problem} | null (xem src/code/nine-slice.js).
- * Mảnh = con trực tiếp đang hiện: layer lá (ảnh / hình), không text, không xoay; component không có effect / stroke.
- */
-export function nineSliceOf(comp) {
-  if (!comp || comp.type !== 'COMPONENT' || !hasChildren(comp)) return null;
-  const kids = comp.children.filter((c) => c.visible !== false);
-  const stretchy = (c) => c.constraints && (c.constraints.horizontal === 'STRETCH' || c.constraints.vertical === 'STRETCH');
-  if (kids.length < 2 || !kids.some(stretchy)) return null;
-  if (effectsOf(comp).length || strokesOf(comp).length) return { problem: 'component có effect / stroke' };
-  const cb = absBox(comp);
-  if (Math.abs(cb.rotation) > 0.01 || cb.mirrored) return { problem: 'component bị xoay / lật' };
-  const pieces = [];
-  for (const c of kids) {
-    if (c.type === 'TEXT') return { problem: `có text "${c.name}"` };
-    if (hasChildren(c) || !c.constraints) return { problem: `"${c.name}" là group / frame, mỗi mảnh phải là 1 layer ảnh` };
-    const b = absBox(c);
-    if (Math.abs(b.rotation) > 0.01 || b.mirrored) return { problem: `"${c.name}" bị xoay / lật` };
-    const { horizontal, vertical } = c.constraints;
-    pieces.push({ name: c.name, x: b.x - cb.x, y: b.y - cb.y, w: b.w, h: b.h, horizontal, vertical });
-  }
-  return nineSlice({ w: cb.w, h: cb.h }, pieces);
 }
 
 function componentName(comp) {
@@ -179,23 +140,43 @@ function absBox(node) {
   return { x: cx - w / 2, y: cy - h / 2, w, h, rotation, mirrored };
 }
 
-/** Khung ảnh render (gồm shadow...), không xoay: dùng cho node xuất thành PNG. */
-function renderBox(node) {
-  const b = node.absoluteRenderBounds || node.absoluteBoundingBox;
-  return { x: b.x, y: b.y, w: b.width, h: b.height, rotation: 0, mirrored: false };
+/**
+ * Khung ảnh đã export (gồm shadow, layer con tràn ra…), không xoay: dùng cho node xuất thành PNG.
+ * size = kích thước file PNG export ra (kích thước chuẩn của Figma), tâm theo absoluteRenderBounds.
+ */
+function renderBox(node, size) {
+  return exportBox(node.absoluteRenderBounds || node.absoluteBoundingBox, size);
 }
 
 /**
- * Phần ảnh render (exportAsync mặc định) lệch so với khung node: layer con tràn ra, bóng, viền ngoài…
+ * Phần ảnh export (exportAsync mặc định) lệch so với khung node: layer con tràn ra, bóng, viền ngoài…
  * {left, top, right, bottom} (px, dương = tràn ra) + {w, h} của khung; null nếu khớp khung hoặc không đo được (node xoay / lật).
  */
-function renderPad(node) {
-  const r = node.absoluteRenderBounds;
+function renderPad(node, size) {
   const b = absBox(node);
-  if (!r || Math.abs(b.rotation) > 0.01 || b.mirrored) return null;
-  const pad = { left: b.x - r.x, top: b.y - r.y, right: r.x + r.width - (b.x + b.w), bottom: r.y + r.height - (b.y + b.h) };
+  if (!(node.absoluteRenderBounds || node.absoluteBoundingBox) || Math.abs(b.rotation) > 0.01 || b.mirrored) return null;
+  const r = renderBox(node, size);
+  const pad = { left: b.x - r.x, top: b.y - r.y, right: r.x + r.w - (b.x + b.w), bottom: r.y + r.h - (b.y + b.h) };
   if (Object.values(pad).every((v) => Math.abs(v) < 0.5)) return null;
   return { ...pad, w: b.w, h: b.h };
+}
+
+const isTurned = (box) => Math.abs(box.rotation) > 0.01 || box.mirrored;
+
+/** Instance có effect / stroke riêng (khác component; instance.effects gồm cả effect kế thừa từ component). */
+function ownStyle(node, main) {
+  if (node === main) return false;
+  const sig = (n) => JSON.stringify([effectsOf(n), strokesOf(n), strokesOf(n).length ? n.strokeWeight : 0]);
+  return sig(node) !== sig(main);
+}
+
+/** Khoá đo kích thước: instance cùng component + cùng cỡ export ra cùng kích thước. */
+const sizeKey = (main, box) => `${main.id}:${round(box.w)}x${round(box.h)}`;
+
+/** Node và mọi cha đang hiện (layer ẩn: không dựa vào export để đo / lấy ảnh). */
+function shown(node) {
+  for (let n = node; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) if (n.visible === false) return false;
+  return true;
 }
 
 function nodePath(node) {
@@ -221,9 +202,8 @@ class Exporter {
     this.prefabPaths = new Map();
     this.prefabs = [];
     this.componentSprites = new Map(); // id component -> key sprite
-    this.pads = new Map(); // id component -> phần ảnh render tràn ra ngoài khung (renderPad), không có = khớp khung
-    this.slices = new Map(); // id component -> border 9-slice (null = không phải)
-    this.sliceCount = 0;
+    this.pads = new Map(); // id component -> phần ảnh export tràn ra ngoài khung (renderPad), không có = khớp khung
+    this.sizes = new Map(); // "<id component>:<w>x<h>" -> kích thước ảnh export của instance cỡ đó (đo 1 lần)
     this.warnings = [];
     this.textCount = 0;
   }
@@ -267,6 +247,38 @@ class Exporter {
   async rasterSprite(node, base, target, settings = {}) {
     const bytes = await node.exportAsync(Object.assign({ format: 'PNG' }, settings));
     return this.addSprite(`ras_${bytesHash(bytes)}`, bytes, base, 'png', target);
+  }
+
+  /** Kích thước file PNG của sprite đã export (null nếu không đọc được). */
+  spriteSize(key) {
+    const s = this.sprites.get(key);
+    return s ? pngSize(s.bytes) : null;
+  }
+
+  /** Kích thước ảnh Figma export ra cho node (Export PNG 1x), chỉ để đo, không thành sprite. */
+  async exportSize(node, cacheKey) {
+    if (cacheKey && this.sizes.has(cacheKey)) return this.sizes.get(cacheKey);
+    const size = pngSize(await node.exportAsync({ format: 'PNG' }));
+    if (cacheKey) this.sizes.set(cacheKey, size);
+    return size;
+  }
+
+  /**
+   * Khung Image của layer dùng sprite có sẵn (instance -> sprite của component, layer trùng tên -> sprite Common):
+   * giữ kích thước của chính layer, đo bằng ảnh export của layer đó.
+   * Không đo được bằng export (measurable = false: layer có effect / stroke riêng không nằm trong sprite; layer xoay / lật / ẩn)
+   * -> khung layer nới theo phần tràn của sprite (pad).
+   */
+  async placedBox(node, pad, cacheKey, measurable = true) {
+    const box = absBox(node);
+    const fallback = () => (pad ? padBox(box, pad) : box);
+    if (!measurable || isTurned(box) || !shown(node)) return fallback();
+    try {
+      const size = await this.exportSize(node, cacheKey);
+      return size ? renderBox(node, size) : fallback();
+    } catch (err) {
+      return fallback();
+    }
   }
 
   /** Sprite của 1 layer trong prefab đang dựng: phạm vi theo prefab, slot = prefab + đường dẫn tên layer. */
@@ -315,46 +327,25 @@ class Exporter {
   }
 
   /**
-   * Component -> 1 sprite dùng chung (component không dựng thành prefab): ảnh gốc nếu component chỉ là 1 ảnh,
-   * còn lại render cả component thành PNG. Slot theo component: đổi ảnh / chuyển thư mục vẫn cập nhật đúng file.
+   * Component -> 1 sprite dùng chung (component không dựng thành prefab) = ảnh Figma export ra của cả component,
+   * gồm bóng / viền / layer con tràn ra ngoài khung. Slot theo component: đổi ảnh / chuyển thư mục vẫn cập nhật đúng file.
    */
   async componentSprite(main, path = this.sharedPath(main)) {
     if (this.componentSprites.has(main.id)) return this.componentSprites.get(main.id);
-    const target = { slot: this.componentId(main), shared: true };
-    const slice = this.sliceOf(main);
-    const img = slice ? null : soleImage(main);
-    let sprite;
-    if (slice) {
-      // Đúng khung component (không lấy phần tràn / bóng) để border khớp pixel.
-      sprite = await this.rasterSprite(main, path, target, { useAbsoluteBounds: true });
-      this.sprites.get(sprite).border = slice;
-      this.sliceCount++;
-    } else if (img && (await this.imageFits(img))) {
-      sprite = await this.imageSprite(singleImageFill(img).imageHash, path, target);
-    } else {
-      // Ảnh render gồm cả phần tràn ra ngoài khung: nhớ lại để Image trong màn phủ đúng ảnh (componentImage).
-      sprite = await this.rasterSprite(main, path, target);
-      const pad = renderPad(main);
-      if (pad) this.pads.set(main.id, pad);
-      const texts = textsIn(main);
-      if (texts.length) {
-        this.warn(main, `Component có text (${texts.slice(0, 3).join(', ')}${texts.length > 3 ? '…' : ''}): chữ nằm luôn trong ảnh, dev không đổi được nội dung`);
-      }
+    const sprite = await this.rasterSprite(main, path, { slot: this.componentId(main), shared: true });
+    const size = this.spriteSize(sprite);
+    // Phần tràn ngoài khung: dùng khi instance không đo được bằng export (xoay / ẩn…).
+    const pad = renderPad(main, size);
+    if (pad) this.pads.set(main.id, pad);
+    // Instance cùng kích thước component export ra đúng ảnh này: khỏi đo lại.
+    const box = absBox(main);
+    if (size && !isTurned(box)) this.sizes.set(sizeKey(main, box), size);
+    const texts = textsIn(main);
+    if (texts.length) {
+      this.warn(main, `Component có text (${texts.slice(0, 3).join(', ')}${texts.length > 3 ? '…' : ''}): chữ nằm luôn trong ảnh, dev không đổi được nội dung`);
     }
     this.componentSprites.set(main.id, sprite);
     return sprite;
-  }
-
-  /** Border 9-slice của component (null = không phải), báo 1 lần nếu có Stretch mà không ra lưới. */
-  sliceOf(main) {
-    if (!this.slices.has(main.id)) {
-      const r = nineSliceOf(main);
-      if (r && r.problem) {
-        this.warn(main, `Có layer Stretch nhưng không ra lưới 9-slice (${r.problem}): xuất ảnh thường, giãn trong Unity sẽ bị méo`);
-      }
-      this.slices.set(main.id, r && r.border ? r.border : null);
-    }
-    return this.slices.get(main.id);
   }
 
   /** Prefab màn hình: <thư mục>/<tên frame>, sprite riêng của màn nằm trong thư mục cùng đường dẫn. */
@@ -378,24 +369,9 @@ class Exporter {
     const slot = main && main.type === 'COMPONENT' ? this.componentId(main) : `common_${this.fileId}_${scope}${entry.name || n.id}`;
     const target = { slot, shared: true };
     const path = assetPath(entry.path);
-    let sprite;
-    if (main && main.type === 'COMPONENT') {
-      sprite = await this.componentSprite(main, path);
-    } else if (main && isPlainImage(main) && (await this.imageFits(main))) {
-      sprite = await this.imageSprite(singleImageFill(main).imageHash, path, target);
-    } else {
-      sprite = await this.rasterSprite(n, path, target);
-    }
+    const sprite = main && main.type === 'COMPONENT' ? await this.componentSprite(main, path) : await this.rasterSprite(n, path, target);
     this.commonSprites.set(n.id, sprite);
     return sprite;
-  }
-
-  /** Ảnh trong Figma cùng tỉ lệ với khung (không bị cắt bởi FILL). */
-  async imageFits(node) {
-    const image = figma.getImageByHash(singleImageFill(node).imageHash);
-    if (!image) return true;
-    const size = await image.getSizeAsync();
-    return Math.abs(size.width / size.height - node.width / node.height) <= 0.01;
   }
 
   /** Layer lá cùng tên với ảnh trong Common -> entry (dùng lại sprite dùng chung). */
@@ -418,12 +394,13 @@ class Exporter {
     def.sprite = await this.commonSprite(entry);
     const fill = singleImageFill(node);
     def.color = { ...WHITE, a: round((fill && fill.opacity != null ? fill.opacity : 1) * node.opacity) };
-    const box = absBox(node);
-    if (box.mirrored) this.warn(node, 'Bị lật (flip): bỏ qua');
-    const e = entry.node;
-    const sliced = Boolean((this.sprites.get(def.sprite) || {}).border); // 9-slice: giãn là đúng ý
-    if (!sliced && box.w > 0 && box.h > 0 && e.width > 0 && e.height > 0) {
-      if (Math.abs(Math.log(box.w / box.h / (e.width / e.height))) > ASPECT_TOLERANCE) {
+    if (absBox(node).mirrored) this.warn(node, 'Bị lật (flip): bỏ qua');
+    // Giữ kích thước của layer (đo bằng export của layer), chỉ tham chiếu sprite Common.
+    // Layer có effect / stroke riêng (không nằm trong ảnh Common) -> khung layer.
+    const box = await this.placedBox(node, null, null, !effectsOf(node).length && !strokesOf(node).length);
+    const s = this.spriteSize(def.sprite);
+    if (s && box.w > 0 && box.h > 0 && s.width > 0 && s.height > 0) {
+      if (Math.abs(Math.log(box.w / box.h / (s.width / s.height))) > ASPECT_TOLERANCE) {
         this.warn(node, `Khác tỉ lệ với Common/${entry.path}: ảnh sẽ bị kéo giãn`);
       }
     }
@@ -553,7 +530,8 @@ class Exporter {
       if (node.type === 'COMPONENT') return await this.componentImage(node, node, parent, parentBox, nodes);
       if (CONTAINERS.has(node.type)) return await this.container(node, parent, parentBox, nodes, folder);
       if (node.type === 'INSTANCE') return await this.instance(node, parent, parentBox, nodes, folder);
-      if (node.type === 'RECTANGLE' && isPlainImage(node)) return await this.image(node, parent, parentBox, nodes, folder);
+      // Ảnh đang hiện -> ảnh export như mọi layer khác (raster); ảnh ẩn -> ảnh gốc (không dựa vào export layer ẩn).
+      if (node.type === 'RECTANGLE' && isPlainImage(node) && !shown(node)) return await this.image(node, parent, parentBox, nodes, folder);
       if (node.type === 'RECTANGLE' && isPlainSolid(node)) return this.solid(node, parent, parentBox, nodes);
       if (node.type === 'TEXT') {
         if (this.textMode !== 'image') {
@@ -589,6 +567,7 @@ class Exporter {
     }
   }
 
+  /** Ảnh ẩn: sprite = ảnh gốc trong Figma, khung = khung layer (ảnh không có effect nên khớp export). */
   async image(node, parent, parentBox, nodes, folder) {
     const fill = singleImageFill(node);
     const image = figma.getImageByHash(fill.imageHash);
@@ -701,7 +680,7 @@ class Exporter {
     def.image = true;
     // Ảnh export đã gồm opacity, effect, góc xoay của node.
     def.sprite = await this.rasterSprite(node, `${folder}/${node.name}`, this.layerTarget(node));
-    this.place(def, renderBox(node), parentBox, node.constraints);
+    this.place(def, renderBox(node, this.spriteSize(def.sprite)), parentBox, node.constraints);
     nodes.push(def);
   }
 
@@ -711,14 +690,17 @@ class Exporter {
       this.warn(node, 'Không tìm thấy component gốc: xuất thành ảnh');
       return this.raster(node, parent, parentBox, nodes, folder);
     }
-    if (hasInnerOverrides(node, Boolean(this.sliceOf(main)))) {
+    if (hasInnerOverrides(node, main)) {
       this.warn(node, 'Instance có chỉnh sửa bên trong (override): xuất ảnh riêng, không dùng chung sprite của component');
       return this.raster(node, parent, parentBox, nodes, folder);
     }
     return this.componentImage(node, main, parent, parentBox, nodes);
   }
 
-  /** Instance (hoặc component đặt trong màn) -> Image dùng chung sprite của component. */
+  /**
+   * Instance (hoặc component đặt trong màn) -> Image dùng chung sprite của component.
+   * Instance giữ kích thước của nó: khung Image = kích thước ảnh export của chính instance, sprite chỉ tham chiếu component.
+   */
   async componentImage(node, main, parent, parentBox, nodes) {
     const box = absBox(node);
     if (box.mirrored) this.warn(node, 'Bị lật (flip): bỏ qua');
@@ -728,10 +710,11 @@ class Exporter {
     def.sprite = await this.componentSprite(main);
     const fill = node !== main ? singleImageFill(node) : null; // Fill Opacity được override trên instance
     def.color = { ...WHITE, a: round((fill && fill.opacity != null ? fill.opacity : 1) * node.opacity) };
-    if (node !== main && effectsOf(node).length) this.warn(node, 'Effect của instance bị bỏ qua (sprite dùng chung)');
-    // Sprite render cả phần tràn ngoài khung component -> nới khung Image theo đó (scale theo instance).
-    const pad = this.pads.get(main.id);
-    this.place(def, pad ? padBox(box, pad) : box, parentBox, node.constraints);
+    // Effect / stroke riêng của instance không có trong sprite dùng chung -> không đo kèm, khung theo phần tràn của component.
+    const own = ownStyle(node, main);
+    if (own) this.warn(node, 'Effect / stroke riêng của instance bị bỏ qua (sprite dùng chung)');
+    const target = await this.placedBox(node, this.pads.get(main.id), sizeKey(main, box), !own);
+    this.place(def, target, parentBox, node.constraints);
     nodes.push(def);
   }
 }
@@ -822,7 +805,6 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
       slot: s.slot || '',
       scope: s.scope,
       path: s.path,
-      border: unityBorder(s.border), // 9-slice (px), Vector4 của Unity: x trái, y dưới, z phải, w trên
       base64: figma.base64Encode(s.bytes),
     })),
     prefabs: ex.prefabs,
@@ -838,7 +820,6 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
     textMode: ex.textMode,
     commonCount,
     commonUses: ex.commonUses,
-    sliceCount: ex.sliceCount,
     prefabs: ex.prefabs.map((p) => `${p.kind === 'screen' ? '▣' : '◇'} ${p.path}`),
     warnings: ex.warnings,
   };

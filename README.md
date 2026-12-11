@@ -194,8 +194,8 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 | Layer không dùng ảnh Common của dự án khác | Đúng quy tắc: mỗi dự án chỉ dùng `Common` của chính nó. Cần dùng thì copy ảnh sang `Common` của dự án này |
 | Frame dự án tạo tay bị xuất thành 1 prefab / thư mục | Frame dự án cần có frame `Common` bên trong (hoặc do plugin tạo khi import PSD) |
 | Ra 1 prefab `Leaderboard` thay vì từng tab | Frame `Leaderboard` có layer không phải frame (ảnh, text, group…) → chỉ là thư mục khi **mọi** layer con là frame |
-| Ảnh component trong Unity nhỏ hơn / lệch so với Figma | Component có layer con, bóng hoặc viền tràn ra ngoài khung (khung 902×940 nhưng tiêu đề, nút X lòi ra ngoài). Bản plugin cũ nén cả ảnh vào khung component → xuất lại JSON bằng bản mới, dev bấm **Import lại**. Khung `Image` trong Unity sẽ lớn hơn khung Figma, bằng đúng vùng ảnh |
-| Nút / khung bị méo góc khi giãn trong Unity | Làm **component 9-slice** trong Figma ([cách dựng](docs/dat-ten-layer.md#11-ảnh-giãn-được-9-slice-nút-khung-thanh)). Cảnh báo *"không ra lưới 9-slice"* → sửa mảnh theo lý do trong cảnh báo (mảnh lệch cột, mảnh Center, có text…) |
+| Ảnh component trong Unity nhỏ hơn / lệch so với Figma | Component có layer con, bóng hoặc viền tràn ra ngoài khung (khung 902×940 nhưng tiêu đề, nút X lòi ra ngoài). Bản plugin cũ nén cả ảnh vào khung component → xuất lại JSON bằng bản mới, dev bấm **Import lại**. Khung `Image` trong Unity sẽ lớn hơn khung Figma, bằng đúng kích thước ảnh export |
+| Nút / khung bị méo góc khi giãn trong Unity | Dev đặt **border** cho sprite trong **Sprite Editor** của Unity. Import lại vẫn giữ border; sprite có border → `Image` tự chuyển **Sliced** |
 | Sprite có hậu tố `_2` | Trùng tên file với sprite của layer / component khác → đặt tên layer khác nhau |
 | Có prefab `Home_2` | Có 2 frame cùng tên trong cùng thư mục khi xuất → xoá frame cũ trong Figma |
 | Object hoặc script bị mất sau khi import lại | Layer bị đổi tên hoặc bị xoá trong Figma / PSD |
@@ -371,7 +371,7 @@ Thêm vài lưu ý kỹ thuật:
   - Trường hợp này plugin không gộp và **cảnh báo** *"Cùng tên … nhưng khác hình"* (khi đã có component tên đó). Nếu đúng là ảnh khác thì đặt tên khác.
   - Hai nhóm cùng tên khác hình cùng thành component → `<tên>_2`.
 - Cùng hình nhưng khác tên (`bg_slot` / `bg_panel` cùng là ô trắng) → không gộp, mỗi cái giữ vai trò riêng.
-- Kéo giãn lệch tỉ lệ (nút 200×80 thành 300×80) → không gộp. Instance giãn lệch tỉ lệ sẽ méo góc, nên trường hợp này dùng component 9-slice (hoặc component + nhãn đỏ).
+- Kéo giãn lệch tỉ lệ (nút 200×80 thành 300×80) → không gộp. Instance giãn lệch tỉ lệ sẽ méo góc, nên trường hợp này dùng component (dev đặt border 9-slice cho sprite trong Unity) hoặc component + nhãn đỏ.
 - Đổi tên / chuyển nhóm component thoải mái: plugin nhận component theo pluginData `shareName` (tên lúc tạo) + `thumb` / `pixelHash`.
 - Không gộp: text layer, layer nhỏ hơn 64 px², layer tên mặc định (`Layer 12`, `Vector Smart Object`), layer `demo_*`,
   layer đã khớp component theo tên.
@@ -432,27 +432,30 @@ Ngoài ra:
 - Component nhiều layer được render thành **1 ảnh** `<nhóm>/<tên component>.png` (không tách ảnh con, không dựng prefab).
 - Không bao giờ ghi đè sprite của layer / component khác: trùng tên file thì thêm hậu tố `_2`, `_3`…
 
+**Kích thước.** Mọi sprite là ảnh Figma export ra (giống **Export PNG 1x**), gồm cả bóng, viền, layer con tràn ra ngoài khung.
+Khung `Image` lấy **đúng kích thước file PNG** đó, nên lớn hơn khung layer trong Figma khi có phần tràn.
+Instance giữ kích thước của nó (đo bằng ảnh export của chính instance), sprite chỉ tham chiếu component.
+
 **Ánh xạ Figma → uGUI**
 | Figma | Unity |
 |---|---|
 | Frame màn hình (xem [cấu trúc](#cấu-trúc-figma-để-xuất-unity)) | Prefab `<Prefab>/<thư mục>/<tên>`; gốc giãn kín cha (đặt dưới Canvas có Canvas Scaler theo kích thước thiết kế) |
 | Group / frame con | GameObject + RectTransform. Frame có nền màu / ảnh → `Image`; frame clip → `RectMask2D` |
-| Ảnh thường | `Image`, sprite = **ảnh gốc** trong Figma (không render lại) → `<Sprite>/<thư mục>/<màn>/<layer>.png` |
+| Ảnh thường | `Image`, sprite = **ảnh export** của layer → `<Sprite>/<thư mục>/<màn>/<layer>.png`. Layer ẩn → ảnh gốc trong Figma |
 | Layer trùng tên ảnh trong `Common` | `Image` dùng **sprite Common** `<Sprite dùng chung>/<thư mục Common>/<tên>.png` |
-| Instance của component (mọi loại) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png`. **Component không thành prefab.** Component chỉ là 1 ảnh (kể cả component bọc đúng 1 layer ảnh) → ảnh gốc; component nhiều layer → render cả component thành PNG. Phần **tràn ra ngoài khung** component (tiêu đề, nút X, bóng, viền) nằm trong ảnh, nên khung `Image` được nới ra cho vừa ảnh (lớn hơn khung component trong Figma, co giãn theo instance) |
-| Instance có chỉnh sửa bên trong (đổi chữ, ẩn layer con…) | Ảnh **riêng** của instance (render lại, sprite của màn), có cảnh báo |
+| Instance của component (mọi loại) | `Image` dùng **chung 1 sprite** `<Sprite dùng chung>/<nhóm>/<tên>.png` = ảnh export của cả component (gồm phần **tràn ra ngoài khung**: tiêu đề, nút X, bóng, viền). **Component không thành prefab.** Instance **giữ kích thước của nó**: khung `Image` = kích thước ảnh export của chính instance. Kéo giãn instance (layer con đổi theo constraints) vẫn dùng chung sprite |
+| Instance có chỉnh sửa bên trong (đổi chữ, đổi ảnh, ẩn layer con, cùng cỡ mà dời layer con…) | Ảnh **riêng** của instance (ảnh export, sprite của màn), có cảnh báo. Effect / stroke đặt riêng trên instance (không có trong component) bị bỏ qua, có cảnh báo |
 | Component có text bên trong | Chữ nằm luôn trong ảnh (dev không đổi được nội dung), có cảnh báo. Text cần đổi nội dung thì để ngoài component |
-| Component 9-slice (nhiều mảnh ảnh; cạnh / giữa đặt constraints Left & Right, Top & Bottom) | 1 sprite có **border** lấy theo bề rộng / cao các mảnh, `Image` **Sliced**: instance kéo giãn không méo góc. Kéo giãn instance không tính là chỉnh sửa bên trong. Lưới lệch → cảnh báo, xuất ảnh thường. Cách dựng: [docs/dat-ten-layer.md](docs/dat-ten-layer.md#11-ảnh-giãn-được-9-slice-nút-khung-thanh) |
 | Text (trừ `demo_*`) | **TextMeshProUGUI** hoặc **Text** (Legacy) tuỳ lựa chọn, hoặc ảnh |
-| Vector, hình có stroke / bo góc / effect | Render thành PNG (sprite riêng) |
+| Vector, hình có stroke / bo góc / effect, text dạng ảnh | Ảnh export (sprite riêng), khung = đúng kích thước file PNG |
 | Constraints (Left / Right / Center / Left & Right / Scale) | Anchor của RectTransform. Group không có constraints → dùng constraints chung của các con |
-| Opacity của group / frame / instance | `CanvasGroup.alpha`; opacity của ảnh gộp vào `Image.color` |
+| Opacity của group / frame / instance | `CanvasGroup.alpha` (group / frame); `Image.color` (instance, layer dùng ảnh Common). Layer xuất thành ảnh export: opacity nằm sẵn trong ảnh |
 | Layer ẩn | GameObject inactive |
 
 **Import lại** cập nhật prefab **tại chỗ**:
 - Object khớp theo tên layer (component `FigmaLayer` lưu khoá). Vì vậy script / component dev gắn thêm, object dev tự thêm,
   tham chiếu trong scene đều được giữ.
-- Sprite đã có: ghi đè nội dung nhưng **giữ** thiết lập import (nén, atlas, border dev tự đặt). Sprite của component 9-slice → border luôn lấy theo Figma.
+- Sprite đã có: ghi đè nội dung nhưng **giữ** thiết lập import (nén, atlas, border dev tự đặt trong Sprite Editor).
   Sprite có border → `Image.type = Sliced`.
 - `raycastTarget` mặc định tắt cho Image mới (bật lại cho nút bấm). Lần import sau không đụng tới.
 - Layer bị xoá trong Figma → object tương ứng bị xoá. **Đổi tên layer = object mới.**
@@ -494,12 +497,12 @@ Ngoài ra:
 npm install
 npm run build      # sinh code.js + ui.html (đừng sửa tay 2 file này)
 npm run watch      # tự build lại khi sửa src/, rồi chạy lại plugin trong Figma
-npm test           # test: tên snake_case (cả bản JSX), tên file PSD, layer demo_, PSD, text, hash / gộp component, giữ constraints, nhận biết 9-slice, xuất Unity + cấu trúc dự án / Common / thư mục (API figma giả lập)
+npm test           # test: tên snake_case (cả bản JSX), tên file PSD, layer demo_, PSD, text, hash / gộp component, giữ constraints, xuất Unity + cấu trúc dự án / Common / thư mục (API figma giả lập)
 npm run sample     # tạo lại samples/sample.psd từ Component/avatar_0.png, avatar_1.png
 FIGMA_UNITY_OUT=out.unity.json node --test test/unity-export.test.mjs   # sinh file JSON mẫu để thử importer Unity
 # FIGMA_UNITY_OUT_TREE / FIGMA_UNITY_OUT_COMMON: JSON mẫu theo cấu trúc Leaderboard + Common
 ```
-- `src/code/*`: chạy trong sandbox Figma. `figma-structure.js`: quy tắc dự án / Common / thư mục / prefab; `carry.js`: giữ constraints khi import lại (thuần JS). `nine-slice.js`: nhận biết component 9-slice (thuần JS).
+- `src/code/*`: chạy trong sandbox Figma. `figma-structure.js`: quy tắc dự án / Common / thư mục / prefab; `carry.js`: giữ constraints khi import lại (thuần JS).
 - `src/ui/*`: chạy trong iframe UI (đọc PSD bằng [ag-psd](https://github.com/Agamnentzar/ag-psd)).
 - `src/common/naming.js`: quy tắc tên. Bản ExtendScript nằm trong đoạn `// <naming>` của script Photoshop;
   `test/naming.test.mjs` kiểm tra 2 bản cho cùng kết quả.
