@@ -56,10 +56,17 @@ Hoặc copy cả thư mục. Plugin đã build sẵn (`code.js`, `ui.html`), kh�
 
 ### 4. Package Unity
 **Cách A – qua git (khuyên dùng cho team):**
-**Window → Package Manager → + → Add package from git URL…** → dán:
+**Window → Package Manager → + → Add package from git URL…** → dán (cố định phiên bản bằng tag sau dấu `#`):
 ```
-https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity
+https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity#v0.1.0
 ```
+Hoặc thêm vào `Packages/manifest.json`:
+```json
+"com.zbase.figmatounity": "https://github.com/Shents124/Photoshop-to-Figma.git?path=unity/ZBase.FigmaToUnity#v0.1.0"
+```
+- **Lên bản mới**: đổi `#v0.1.0` thành tag mới (xem [danh sách tag](https://github.com/Shents124/Photoshop-to-Figma/tags)).
+- Bỏ `#…` thì Unity lấy bản mới nhất của nhánh `main` tại lúc cài, và **không tự cập nhật** sau đó.
+  Nên luôn ghi tag để cả team dùng cùng một bản.
 
 **Cách B – từ thư mục trên máy:** **Package Manager → + → Add package from disk…**
 → chọn `unity/ZBase.FigmaToUnity/package.json`. Hoặc thêm vào `Packages/manifest.json`:
@@ -449,4 +456,14 @@ FIGMA_UNITY_OUT=out.unity.json node --test test/unity-export.test.mjs   # sinh f
 - Package Unity `unity/ZBase.FigmaToUnity`:
   - Runtime: `FigmaLayer`.
   - Editor: importer, cửa sổ, bảng font.
-  - Có kèm file `.meta`, nên cài được qua git URL.
+  - Có kèm file `.meta`, nên cài được qua git URL. Thêm file mới vào package thì phải commit cả `.meta` của nó.
+
+**Phát hành bản mới cho Unity**
+1. Tăng `version` trong `unity/ZBase.FigmaToUnity/package.json` (vd `0.1.0` → `0.2.0`; đổi cấu trúc / đường dẫn asset thì tăng số giữa).
+2. `npm test`, `npm run build`, commit lên `main`.
+3. Gắn tag **trùng số version** rồi push:
+   ```bash
+   git tag -a v0.2.0 -m "ZBase.FigmaToUnity 0.2.0"
+   git push origin main v0.2.0
+   ```
+4. Báo team đổi `#v0.1.0` → `#v0.2.0` trong `Packages/manifest.json`.
