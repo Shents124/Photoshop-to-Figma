@@ -1,15 +1,18 @@
 // Sandbox Figma: 3 luồng
 //  - 'upload': ảnh trên máy -> component (cập nhật lại theo pluginData 'sourcePath')
-//  - 'psd'   : cây layer PSD -> frame; layer trùng tên component -> instance;
-//              layer giống hệt pixel với màn khác -> component dùng chung (page "Shared"); còn lại -> ảnh
+//  - 'psd'   : cây layer PSD -> frame <Dự án>/<Tính năng>/<Tính năng>_<phần> (tên file "{dự án}_{tính năng}_{phần}");
+//              layer trùng tên component -> instance; layer cùng tên + cùng hình với màn khác CÙNG dự án -> component
+//              dùng chung (frame Common của dự án); còn lại -> ảnh. Import lại -> thay frame cũ, giữ constraints
 //  - 'unity' : frame đang chọn -> file JSON (layout + sprite) cho Unity dựng prefab
 import { buildIndex, matchComponent } from './components.js';
 import { toFigmaBlendMode } from './blend.js';
-import { groupPathOf, gridPositions, contentBottom, fitBox } from './layout.js';
+import { groupPathOf, gridPositions, contentBottom, fitBox, rightOf, pushApart } from './layout.js';
 import { collectShareable, planShared, shareEntry, uniqueName } from './shared.js';
 import { buildFontIndex, matchFont, FALLBACK_FONT } from './fonts.js';
 import { exportUnity } from './unity.js';
-import { resolveUnits, isCommonRoot } from './figma-structure.js';
+import { resolveUnits, isCommonFrame, isFolderFrame, isProjectFrame, projectOf } from './figma-structure.js';
+import { carryConstraints } from './carry.js';
+import { isCommonName, parsePsdName, snakeCase, stripExportSuffix } from '../common/naming.js';
 
 const GAP = 40;
 const MAX_ROW_WIDTH = 2000;
@@ -225,23 +228,36 @@ function findHashedRects() {
   return nodes.filter((n) => n.getPluginData('pixelHash') && !isInsideInstance(n));
 }
 
+const idOf = (n) => (n ? n.id : '');
+const psdKey = (name) => stripExportSuffix(name).toLowerCase();
+
+/** node nằm trong (hoặc chính là) một trong các node có id thuộc `ids`. */
+function isInsideAny(node, ids) {
+  for (let n = node; n; n = n.parent) if (ids.has(n.id)) return true;
+  return false;
+}
+
 /**
- * Quét cả file một lần trước khi import:
- *  - entries      : component để so khớp theo tên layer (bỏ component tự tạo từ layer trùng)
- *  - components   : component dùng chung đã có (tên + hash + ảnh thu nhỏ)
- *  - rects        : ảnh thường đã import trước đó (tên + hash + ảnh thu nhỏ)
+ * Quét cả file một lần trước khi import (đã loadAllPagesAsync). Chỉ tính trong phạm vi dự án của PSD
+ * (project = null: phần nằm ngoài mọi dự án, kiểu cũ):
+ *  - entries      : component để so khớp theo tên layer (bỏ component tự tạo, bỏ component của dự án khác)
+ *  - components   : component dùng chung đã có trong dự án (tên + hash + ảnh thu nhỏ)
+ *  - rects        : ảnh thường đã import trước đó trong dự án (bỏ ảnh trong frame sắp bị thay)
  */
-async function scanFile(docName) {
-  await figma.loadAllPagesAsync();
+function scanFile(docName, { project = null, replacing = new Set() /* id frame sắp bị thay */ } = {}) {
+  const scope = idOf(project);
+  const inScope = (n) => idOf(projectOf(n)) === scope;
+  const shareable = (n) => !projectOf(n) || inScope(n); // thư viện ngoài dự án + dự án này
   const entries = [];
   const components = [];
   const takenNames = new Set();
   for (const n of figma.root.findAllWithCriteria({ types: ['COMPONENT', 'COMPONENT_SET'] })) {
     if (n.type === 'COMPONENT' && n.parent && n.parent.type === 'COMPONENT_SET') continue;
+    if (!shareable(n)) continue;
     takenNames.add(n.name.toLowerCase());
     const hash = n.type === 'COMPONENT' ? n.getPluginData('pixelHash') : '';
     // shareName: tên gốc lúc tạo (component có thể bị artist đổi tên / chuyển nhóm sau đó).
-    const shared = hash ? shareEntry(n.getPluginData('shareName') || n.name, hash, n.getPluginData('thumb'), { node: n }) : null;
+    const shared = hash && inScope(n) ? shareEntry(n.getPluginData('shareName') || n.name, hash, n.getPluginData('thumb'), { node: n }) : null;
     if (shared) components.push(shared);
     // Component tự tạo lấy tên từ layer ("bg", "icon"...) -> chỉ khớp qua tên + hình, không khớp riêng theo tên.
     if (n.getPluginData('autoShared')) continue;
@@ -251,14 +267,75 @@ async function scanFile(docName) {
 
   const rects = [];
   for (const r of findHashedRects()) {
-    // Ảnh nằm trong frame của chính file PSD này (import lại bản mới) không tính là "trùng màn khác".
+    if (!inScope(r) || isInsideAny(r, replacing)) continue;
     const entry = shareEntry(r.name, r.getPluginData('pixelHash'), r.getPluginData('thumb'), {
       node: r,
-      other: psdSourceOf(r) !== docName,
+      other: psdKey(psdSourceOf(r)) !== psdKey(docName),
     });
     if (entry) rects.push(entry);
   }
   return { entries, components, rects, takenNames };
+}
+
+/** Frame dựng từ PSD trên mọi page có cùng tên file (bỏ đuôi _export, không phân biệt hoa thường). */
+function findOldFrames(docName) {
+  let nodes;
+  try {
+    nodes = figma.root.findAllWithCriteria({ types: ['FRAME'], pluginData: { keys: ['psdSource'] } });
+  } catch (err) {
+    nodes = figma.root.findAllWithCriteria({ types: ['FRAME'] });
+  }
+  const key = psdKey(docName);
+  return nodes.filter((n) => n.getPluginData('psdSource') && psdKey(n.getPluginData('psdSource')) === key && !isInsideInstance(n));
+}
+
+/** Frame con cùng tên (so dạng snake_case), ưu tiên frame plugin đã đánh dấu role. */
+function findNamedFrame(children, name, role) {
+  const key = snakeCase(name);
+  const found = children.filter(
+    (n) => n.type === 'FRAME' && !n.getPluginData('psdSource') && !isCommonName(n.name) && snakeCase(n.name) === key,
+  );
+  return found.find((n) => n.getPluginData('role') === role) || found[0] || null;
+}
+
+/** Frame dự án trên page hiện tại (cả trong section); chưa có -> tạo dưới nội dung page. */
+function getProjectFrame(name) {
+  const tops = [];
+  const visit = (n) => (n.type === 'SECTION' ? n.children.forEach(visit) : tops.push(n));
+  figma.currentPage.children.forEach(visit);
+  let project = findNamedFrame(tops, name, 'project');
+  if (!project) {
+    const b = pageBounds();
+    project = createHolder(name, figma.currentPage);
+    project.x = b ? b.minX : 0;
+    project.y = b ? b.maxY + SECTION_GAP : 0;
+  }
+  project.setPluginData('role', 'project');
+  return project;
+}
+
+/** Frame tính năng trong dự án; chưa có -> tạo bên phải các frame đang có. */
+function getFeatureFrame(project, name) {
+  let feature = findNamedFrame(project.children, name, 'folder');
+  if (!feature) {
+    feature = figma.createFrame();
+    feature.name = name;
+    feature.fills = [];
+    feature.clipsContent = false;
+    appendRight(project, feature);
+  }
+  feature.setPluginData('role', 'folder');
+  return feature;
+}
+
+/** Xếp lại các frame con không chồng nhau, rồi co giãn frame theo nội dung. */
+function tidyFrame(frame) {
+  const kids = frame.children;
+  const xs = pushApart(kids.map((c) => ({ x: c.x, y: c.y, width: c.width, height: c.height })), GAP);
+  kids.forEach((c, i) => {
+    if (xs[i] !== c.x) c.x = xs[i];
+  });
+  fitFrame(frame);
 }
 
 // ---------------------------------------------------------------------------
@@ -267,13 +344,14 @@ async function scanFile(docName) {
 const SHARED_SECTION_KEY = '__psd_shared__';
 const UNSORTED_NAME = '_Unsorted';
 
-/** Frame Common trên mọi page (đã loadAllPagesAsync trong scanFile). */
+/** Frame Common trên mọi page (Common của từng dự án + Common dùng chung cả page kiểu cũ). Cần loadAllPagesAsync trước. */
 function findCommonFrames() {
   const out = [];
   for (const page of figma.root.children) {
     const visit = (n) => {
       if (n.type === 'SECTION') n.children.forEach(visit);
-      else if (isCommonRoot(n)) out.push(n);
+      else if (isCommonFrame(n)) out.push(n);
+      else if (isProjectFrame(n)) for (const c of n.children) if (isCommonFrame(c)) out.push(c);
     };
     page.children.forEach(visit);
   }
@@ -288,15 +366,38 @@ function pageOf(node) {
   return n;
 }
 
-async function getCommonUnsorted() {
-  let common = findCommonFrames()[0];
-  if (!common) {
-    const b = pageBounds();
+/** Frame chứa (không fill, không clip: chỉ để gom nhóm). */
+function createHolder(name, parent) {
+  const f = figma.createFrame();
+  parent.appendChild(f);
+  f.name = name;
+  f.fills = [];
+  f.clipsContent = false;
+  return f;
+}
+
+/** Thêm node vào bên phải các node đang có trong frame cha. */
+function appendRight(parent, node) {
+  const pos = rightOf(parent.children, GAP, SECTION_PADDING);
+  parent.appendChild(node);
+  node.x = pos.x;
+  node.y = pos.y;
+}
+
+/** Common của dự án (frame con "Common" của frame dự án); không có dự án -> Common dùng chung cả page (kiểu cũ). */
+async function getCommonUnsorted(project) {
+  let common = project
+    ? project.children.find((n) => isCommonFrame(n) && n.getPluginData('role') === 'common') || project.children.find(isCommonFrame)
+    : findCommonFrames().find((f) => !projectOf(f));
+  if (!common && project) {
     common = figma.createFrame();
-    figma.currentPage.appendChild(common);
     common.name = 'Common';
     common.fills = [];
     common.clipsContent = false;
+    appendRight(project, common);
+  } else if (!common) {
+    const b = pageBounds();
+    common = createHolder('Common', figma.currentPage);
     common.x = b ? b.minX : 0;
     common.y = b ? b.maxY + SECTION_GAP : 0;
   }
@@ -730,10 +831,44 @@ async function buildGroup(item, frame, ctx) {
   return group;
 }
 
+/**
+ * Chỗ đặt frame PSD:
+ *  - import lại, frame cũ đã nằm trong dự án -> thay đúng chỗ frame cũ (artist có thể đã kéo sang tính năng khác / đổi tên)
+ *  - tên đúng dạng "{dự án}_{tính năng}_{phần}" -> <Dự án>/<Tính năng>/<Tính năng>_<phần> (tạo frame dự án / tính năng
+ *    nếu chưa có); frame cũ kiểu cũ (nằm ngoài dự án) bị thay bằng frame trong dự án
+ *  - sai dạng -> như cũ: chỗ frame cũ hoặc thẳng trên page, dùng Common chung của page
+ * Frame cũ ở page khác -> chuyển sang page đó trước.
+ */
+async function placePsd(doc, ctx) {
+  const old = findOldFrames(doc.name);
+  const inProject = old.find((f) => projectOf(f)) || null;
+  const first = inProject || old[0] || null;
+  const page = first && pageOf(first);
+  if (page && page.id !== figma.currentPage.id) await figma.setCurrentPageAsync(page);
+
+  const parsed = parsePsdName(doc.name);
+  if (!parsed) {
+    ctx.warnings.unshift({
+      name: doc.name,
+      message: 'Tên file PSD chưa đúng dạng {dự án}_{tính năng}_{phần} (vd Warrior_Leaderboard_tab_1): frame không vào frame dự án, dùng Common chung của page',
+    });
+  }
+  const prev = inProject || (parsed ? null : old[0] || null);
+  if (prev) {
+    const project = projectOf(prev);
+    const managed = Boolean(project) && (prev.parent.id === project.id || isFolderFrame(prev.parent));
+    return { old, prev, project, holder: managed ? prev.parent : null, parent: prev.parent, name: prev.name };
+  }
+  if (!parsed) return { old, prev: null, project: null, holder: null, parent: figma.currentPage, name: stripExportSuffix(doc.name) };
+  const project = getProjectFrame(parsed.project);
+  const feature = getFeatureFrame(project, parsed.feature);
+  return { old, prev: null, project, holder: feature, parent: feature, name: `${feature.name}_${parsed.part}` };
+}
+
 async function handlePsd(doc, options = {}) {
-  const scan = await scanFile(doc.name);
+  await figma.loadAllPagesAsync(); // component / ảnh dùng chung / frame cũ có thể nằm ở page khác
   const ctx = {
-    index: buildIndex(scan.entries),
+    index: null,
     shared: null,
     fonts: options.textAsText !== false ? new FontResolver() : null,
     instances: 0,
@@ -747,6 +882,10 @@ async function handlePsd(doc, options = {}) {
     done: 0,
     total: doc.layerCount || 0,
   };
+  const place = await placePsd(doc, ctx);
+  const replacing = new Set(place.old.map((f) => f.id));
+  const scan = scanFile(doc.name, { project: place.project, replacing });
+  ctx.index = buildIndex(scan.entries);
 
   if (options.autoShare !== false) {
     // Layer đã khớp component theo tên thì không tính vào việc tìm trùng.
@@ -762,22 +901,34 @@ async function handlePsd(doc, options = {}) {
       ctx.shared = new SharedLibrary({
         plan,
         takenNames: scan.takenNames,
-        folder: await getCommonUnsorted(),
+        folder: await getCommonUnsorted(place.project),
         warn: (name, message) => ctx.warnings.push({ name, message }),
       });
     }
   }
 
-  const b = pageBounds();
+  // Thay frame cũ -> đúng chỗ (vị trí + thứ tự layer); frame mới trong tính năng -> bên phải các màn đang có.
+  const { parent, prev } = place;
   const frame = figma.createFrame();
-  frame.name = doc.name;
+  frame.name = place.name;
   frame.resize(doc.width, doc.height);
   frame.fills = [];
   frame.clipsContent = true;
-  frame.x = b ? b.maxX + 200 : 0;
-  frame.y = b ? b.minY : 0;
-  figma.currentPage.appendChild(frame);
-  frame.setPluginData('psdSource', doc.name);
+  if (prev) {
+    parent.insertChild(parent.children.findIndex((c) => c.id === prev.id) + 1, frame);
+    frame.x = prev.x;
+    frame.y = prev.y;
+  } else if (parent.type === 'PAGE') {
+    const b = pageBounds();
+    parent.appendChild(frame);
+    frame.x = b ? b.maxX + 200 : 0;
+    frame.y = b ? b.minY : 0;
+  } else {
+    appendRight(parent, frame);
+  }
+  // Giữ psdSource của frame cũ: Unity nhận ra prefab cũ (id theo tên file PSD) dù tên file đổi đuôi _export.
+  const before = prev || place.old[0];
+  frame.setPluginData('psdSource', (before && before.getPluginData('psdSource')) || doc.name);
 
   if (doc.preview) {
     try {
@@ -790,19 +941,44 @@ async function handlePsd(doc, options = {}) {
   }
   await buildList(doc.children, frame, ctx);
 
+  // Import lại: giữ constraints artist đã chỉnh trên frame cũ, rồi xoá frame cũ.
+  let carried = 0;
+  if (place.old.length) {
+    const r = carryConstraints(prev || place.old[0], frame);
+    carried = r.carried;
+    if (r.dropped.length) {
+      const sample = r.dropped.slice(0, 3).join(', ');
+      ctx.warnings.push({
+        name: frame.name,
+        message: `${r.dropped.length} layer chỉ có ở frame cũ (đã bỏ khỏi PSD hoặc thêm tay trong Figma) bị xoá theo frame cũ: ${sample}${r.dropped.length > 3 ? '…' : ''}`,
+      });
+    }
+    for (const f of place.old) if (!f.removed) f.remove();
+  }
+
   let shared = [];
   if (ctx.shared) {
     ctx.shared.finish();
     shared = ctx.shared.summary();
   }
+  // Frame tính năng / dự án: xếp lại cho khỏi chồng (màn / Common vừa lớn ra), co giãn theo nội dung.
+  if (place.holder) tidyFrame(place.holder);
+  if (place.project && (!place.holder || place.holder.id !== place.project.id)) tidyFrame(place.project);
   if (ctx.fonts) ctx.warnings.unshift(...ctx.fonts.warnings());
 
+  const path = [place.project, place.holder, frame]
+    .filter((n, i, all) => n && all.findIndex((m) => m && m.id === n.id) === i)
+    .map((n) => n.name)
+    .join('/');
   figma.currentPage.selection = [frame];
   figma.viewport.scrollAndZoomIntoView([frame]);
   figma.ui.postMessage({
     type: 'done',
     mode: 'psd',
     name: doc.name,
+    path,
+    replaced: place.old.length,
+    carried,
     instances: ctx.instances,
     sharedUses: ctx.sharedUses,
     texts: ctx.texts,
@@ -810,12 +986,13 @@ async function handlePsd(doc, options = {}) {
     groups: ctx.groups,
     matches: ctx.matches,
     shared,
+    common: place.project ? `${place.project.name}/Common` : 'Common',
     warnings: ctx.warnings,
     errors: ctx.errors,
   });
   const newShared = shared.filter((s) => s.created).length;
   figma.notify(
-    `${doc.name}: ${ctx.instances} instance, ${ctx.sharedUses} dùng chung (${newShared} component mới), ${ctx.texts} text, ${ctx.images} ảnh, ${ctx.errors.length} lỗi`,
+    `${path}${place.old.length ? ' (thay frame cũ)' : ''}: ${ctx.instances} instance, ${ctx.sharedUses} dùng chung (${newShared} component mới), ${ctx.texts} text, ${ctx.images} ảnh, ${ctx.errors.length} lỗi`,
   );
 }
 
@@ -829,7 +1006,7 @@ function postSelection() {
   const { units } = resolveUnits(selection);
   const labels = units.map((u) =>
     u.kind === 'common'
-      ? `${u.node.name} → sprite dùng chung`
+      ? `${u.project ? `${u.project.name}/` : ''}${u.node.name} → sprite dùng chung`
       : u.kind === 'screen'
         ? `▣ ${u.folder ? `${u.folder}/` : ''}${u.node.name}`
         : `◇ ${u.node.name}`,

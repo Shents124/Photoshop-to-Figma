@@ -72,3 +72,22 @@ export function isTxtName(name) {
   const parts = String(name || '').split('/');
   return /^txt(_|$)/.test(snakeCase(parts[parts.length - 1]));
 }
+
+/** Bỏ đuôi "_export" do script Photoshop thêm vào tên file ("Warrior_Shop_main_export" -> "Warrior_Shop_main"). */
+export function stripExportSuffix(name) {
+  return String(name || '').trim().replace(/[_\s-]*export$/i, '');
+}
+
+/**
+ * Tên file PSD "{dự án}_{tính năng}_{phần}" (tách ở 2 dấu "_" đầu; phần được chứa "_"), đuôi "_export" tự bỏ.
+ *   "Warrior_Leaderboard_tab_1_export" -> {project: "Warrior", feature: "Leaderboard", part: "tab_1", screen: "Leaderboard_tab_1"}
+ * Sai dạng -> null.
+ */
+export function parsePsdName(name) {
+  const base = stripExportSuffix(name);
+  const m = /^([^_]+)_([^_]+)_(.+)$/.exec(base);
+  if (!m) return null;
+  const [project, feature, part] = [m[1].trim(), m[2].trim(), m[3].trim()];
+  if (!project || !feature || !part) return null;
+  return { project, feature, part, base, screen: `${feature}_${part}` };
+}

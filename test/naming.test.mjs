@@ -79,3 +79,21 @@ test('bản ExtendScript (JSX) cho cùng kết quả với bản JS', () => {
     assert.equal(jsx.isAutoTextName(n, t), js.isAutoTextName(n, t));
   }
 });
+
+test('tên file PSD {dự án}_{tính năng}_{phần}: tách ở 2 dấu _ đầu, tự bỏ đuôi _export', () => {
+  assert.deepEqual(js.parsePsdName('Warrior_Leaderboard_tab_1_export'), {
+    project: 'Warrior',
+    feature: 'Leaderboard',
+    part: 'tab_1',
+    base: 'Warrior_Leaderboard_tab_1',
+    screen: 'Leaderboard_tab_1',
+  });
+  assert.equal(js.parsePsdName('Warrior_Shop_main').screen, 'Shop_main');
+  assert.equal(js.parsePsdName('Warrior_Shop_main_EXPORT').part, 'main');
+  for (const n of ['Leaderboard_tab', 'Shop_export', 'Warrior__tab', '_Shop_main', 'Warrior_Shop_', 'Shop', '']) {
+    assert.equal(js.parsePsdName(n), null, n);
+  }
+  assert.equal(js.stripExportSuffix('Shop_main_export'), 'Shop_main');
+  assert.equal(js.stripExportSuffix('Shop_main'), 'Shop_main');
+  assert.equal(js.stripExportSuffix('Exporter'), 'Exporter');
+});

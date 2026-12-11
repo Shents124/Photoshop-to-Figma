@@ -87,15 +87,16 @@ function renderUpload(r) {
 
 function renderPsd(r) {
   line(
-    `${r.name}: ${r.instances} instance, ${r.sharedUses} dùng chung, ${r.texts} text, ${r.images} ảnh, ${r.groups} group, ${r.errors.length} lỗi`,
+    `${r.path || r.name}: ${r.instances} instance, ${r.sharedUses} dùng chung, ${r.texts} text, ${r.images} ảnh, ${r.groups} group, ${r.errors.length} lỗi`,
     r.errors.length ? 'warn' : 'ok',
   );
+  if (r.replaced) line(`↻ Thay frame cũ${r.carried ? `, giữ constraints ${r.carried} layer` : ''}`);
   if (r.matches.length) {
     line('Dùng component:', 'title');
     for (const m of r.matches) line(`◇ ${m.layer} → ${m.component}${m.how === 'tail' ? ' (khớp phần cuối)' : ''}`);
   }
   if (r.shared && r.shared.length) {
-    line('Component dùng chung (page Shared):', 'title');
+    line(`Component dùng chung (${r.common || 'Common'}):`, 'title');
     for (const s of r.shared) {
       const extra = [s.created ? 'mới' : '', `${s.uses} layer`, s.promoted ? `đổi ${s.promoted} ảnh cũ thành instance` : '']
         .filter(Boolean)

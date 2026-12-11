@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { exportUnity } from '../src/code/unity.js';
+import { resolveUnits } from '../src/code/figma-structure.js';
 
 const pngSize = (bytes) => {
   const png = PNG.sync.read(Buffer.from(bytes));
@@ -415,4 +416,73 @@ test('txtOnly (đang tắt mặc định): bật thì chỉ xuất text tên txt
   assert.equal(byNameIn(tab1, 'txt_score').kind, 'text');
   assert.equal(byNameIn(tab1, 'Title'), undefined);
   assert.ok(result.warnings.some((w) => /1 text không có tên txt_ → bỏ qua \(vd "Title"\)/.test(w.message)));
+});
+
+// ---------------------------------------------------------------- nhiều dự án trên 1 page: Dự án > Tính năng > Phần
+function projects() {
+  const mk = (name, btnHash, ax, marked) => {
+    const common = node('FRAME', { name: 'Common', ax, ay: 0, width: 400, height: 200 }, [
+      node('FRAME', { name: 'Btn', ax, ay: 0, width: 300, height: 100 }, [
+        node('RECTANGLE', { name: 'btn_red', ax, ay: 0, width: OK.width, height: OK.height, fills: imageFill(btnHash) }),
+      ]),
+    ]);
+    const tab1 = node('FRAME', { name: 'Leaderboard_tab_1', ax: ax + 500, ay: 0, width: 400, height: 300, pluginData: { psdSource: `${name}_Leaderboard_tab_1_export` } }, [
+      node('RECTANGLE', { name: 'btn_red copy', ax: ax + 510, ay: 10, width: OK.width, height: OK.height, fills: imageFill('h-shine') }),
+    ]);
+    // frame dựng từ PSD chỉ chứa frame: vẫn là prefab (không bị coi là thư mục)
+    const tab2 = node('FRAME', { name: 'Leaderboard_tab_2', ax: ax + 1000, ay: 0, width: 400, height: 300, pluginData: { psdSource: `${name}_Leaderboard_tab_2` } }, [
+      node('FRAME', { name: 'content', ax: ax + 1000, ay: 0, width: 400, height: 300 }, []),
+    ]);
+    const lb = node('FRAME', { name: 'Leaderboard', ax: ax + 500, ay: 0, width: 1000, height: 400, pluginData: marked ? { role: 'folder' } : {} }, [tab1, tab2]);
+    const proj = node('FRAME', { name, ax, ay: 0, width: 2000, height: 600, pluginData: marked ? { role: 'project' } : {} }, [common, lb]);
+    return { proj, common, lb, tab1, tab2 };
+  };
+  // Warrior: plugin đã đánh dấu role; Kingdom: tạo tay, nhận ra nhờ có frame Common bên trong
+  const w = mk('Warrior', 'h-ok', 0, true);
+  const k = mk('Kingdom', 'h-gear', 10000, false);
+  // Common chung cả page (kiểu cũ): không áp cho dự án
+  const pageCommon = node('FRAME', { name: 'Common', ax: 0, ay: 5000, width: 400, height: 200 }, [
+    node('RECTANGLE', { name: 'btn_red', ax: 0, ay: 5000, width: OK.width, height: OK.height, fills: imageFill('h-bg') }),
+  ]);
+  const page = { type: 'PAGE', name: 'UI', children: [w.proj, k.proj, pageCommon] };
+  page.children.forEach((c) => (c.parent = page));
+  return { w, k, pageCommon, commonFrames: [w.common, k.common, pageCommon] };
+}
+
+test('nhiều dự án: prefab <Tính năng>/<Tính năng>_<phần>, ảnh Common tra trong đúng dự án', async () => {
+  const p = projects();
+  const { units } = resolveUnits([p.w.lb]);
+  assert.deepEqual(units.map((u) => [u.kind, u.folder, u.project && u.project.name]), [
+    ['screen', 'Leaderboard', 'Warrior'],
+    ['screen', 'Leaderboard', 'Warrior'],
+  ]);
+
+  let result = await exportUnity([p.w.lb], { fileName: 'x', fileId: 'F', commonFrames: p.commonFrames });
+  let data = JSON.parse(result.json);
+  assert.deepEqual(data.prefabs.map((x) => x.path), ['Leaderboard/Leaderboard_tab_1', 'Leaderboard/Leaderboard_tab_2']);
+  assert.equal(byNameIn(data.prefabs[0], 'btn_red copy').sprite, 'img_h-ok');
+  const wSprite = data.sprites.find((s) => s.key === 'img_h-ok');
+  assert.deepEqual([wSprite.path, wSprite.scope, wSprite.slot], ['Btn/btn_red.png', 'shared', `common_F_${p.w.proj.id}_btn_red`]);
+  assert.equal(byNameIn(data.prefabs[1], 'content').kind, 'container');
+
+  // Kingdom: cùng tên btn_red nhưng ảnh của Common Kingdom, slot khác
+  result = await exportUnity([p.k.tab1.children[0]], { fileName: 'x', fileId: 'F', commonFrames: p.commonFrames });
+  data = JSON.parse(result.json);
+  assert.deepEqual(data.prefabs.map((x) => x.path), ['Leaderboard/Leaderboard_tab_1']);
+  assert.equal(byNameIn(data.prefabs[0], 'btn_red copy').sprite, 'img_h-gear');
+  assert.equal(data.sprites.find((s) => s.key === 'img_h-gear').slot, `common_F_${p.k.proj.id}_btn_red`);
+  assert.ok(!data.sprites.some((s) => s.key === 'img_h-bg'), 'không dùng Common chung của page');
+});
+
+test('nhiều dự án: chọn frame dự án -> Common của dự án + mọi prefab; chọn 2 dự án -> cảnh báo', async () => {
+  const p = projects();
+  let result = await exportUnity([p.w.proj], { fileName: 'x', fileId: 'F', commonFrames: p.commonFrames });
+  let data = JSON.parse(result.json);
+  assert.equal(result.commonCount, 1);
+  assert.deepEqual(data.prefabs.map((x) => x.path), ['Leaderboard/Leaderboard_tab_1', 'Leaderboard/Leaderboard_tab_2']);
+  assert.deepEqual(data.sprites.map((s) => [s.path, s.scope]), [['Btn/btn_red.png', 'shared']]);
+  assert.ok(!result.warnings.some((w) => /dự án cùng lúc/.test(w.message)));
+
+  result = await exportUnity([p.w.proj, p.k.proj], { fileName: 'x', fileId: 'F', commonFrames: p.commonFrames });
+  assert.ok(result.warnings.some((w) => /2 dự án cùng lúc \(Warrior, Kingdom\)/.test(w.message)));
 });

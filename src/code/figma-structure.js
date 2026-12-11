@@ -1,19 +1,24 @@
-// Cấu trúc file Figma -> đơn vị xuất Unity. Thuần JS (chỉ đọc type / name / parent / children), test được bằng Node.
+// Cấu trúc file Figma -> đơn vị xuất Unity. Thuần JS (chỉ đọc type / name / parent / children / pluginData), test được bằng Node.
 //
-//   Common                    frame gốc tên "Common": chỉ sinh sprite dùng chung
-//   ├─ Btn                    frame con = thư mục con (Sprite dùng chung/Btn/)
-//   │  └─ btn_red             ảnh -> Sprite dùng chung/Btn/btn_red.png
-//   └─ icon_x                 ảnh nằm thẳng trong Common -> _Unsorted/
-//   Leaderboard               frame gốc chỉ chứa frame con = thư mục
-//   ├─ Leaderboard_tab_1      frame cấp 2 = prefab Leaderboard/Leaderboard_tab_1
-//   └─ Leaderboard_tab_2
-//   Home                      frame gốc có ảnh / text / group… = prefab Home (frame con bên trong là GameObject)
+//   Warrior                       frame dự án (plugin đánh dấu role=project, hoặc frame gốc có chứa frame Common)
+//   ├─ Common                     ảnh dùng chung CỦA DỰ ÁN: chỉ sinh sprite
+//   │  ├─ Btn                     frame con = thư mục con (Sprite dùng chung/Btn/)
+//   │  │  └─ btn_red              ảnh -> Sprite dùng chung/Btn/btn_red.png
+//   │  └─ icon_x                  ảnh nằm thẳng trong Common -> _Unsorted/
+//   ├─ Leaderboard                frame tính năng = thư mục (role=folder, hoặc mọi layer con là frame)
+//   │  ├─ Leaderboard_tab_1       phần = prefab Leaderboard/Leaderboard_tab_1 (không có thư mục dự án)
+//   │  └─ Leaderboard_tab_2
+//   └─ Home                       frame có nội dung nằm thẳng trong dự án = prefab Home
+//
+// Kiểu cũ (không có frame dự án) vẫn chạy: frame gốc "Common" dùng chung cả page; frame gốc chỉ chứa frame = thư mục;
+// frame gốc khác = prefab. Frame dựng từ PSD (pluginData psdSource) luôn là prefab, kể cả khi bên trong chỉ có frame.
 //
 // "Frame gốc" = node nằm thẳng trên page hoặc trong section.
 import { isCommonName, isDemoName } from '../common/naming.js';
 import { shareName } from './shared.js';
 
 const VECTORISH = new Set(['VECTOR', 'BOOLEAN_OPERATION', 'ELLIPSE', 'RECTANGLE', 'STAR', 'LINE', 'POLYGON', 'GROUP']);
+const pluginData = (n, key) => (n && typeof n.getPluginData === 'function' ? n.getPluginData(key) : '');
 
 export function isTopLevel(node) {
   const p = node && node.parent;
@@ -27,12 +32,37 @@ export function rootOf(node) {
   return n;
 }
 
-export const isCommonRoot = (node) => Boolean(node) && node.type === 'FRAME' && isTopLevel(node) && isCommonName(node.name);
+/** Frame dự án: frame gốc được plugin đánh dấu, hoặc có chứa frame Common. */
+export function isProjectFrame(node) {
+  if (!node || node.type !== 'FRAME' || !isTopLevel(node) || isCommonName(node.name)) return false;
+  if (pluginData(node, 'role') === 'project') return true;
+  return (node.children || []).some((c) => c.type === 'FRAME' && isCommonName(c.name));
+}
 
-/** Frame thư mục: frame gốc (không phải Common) mà mọi layer con (trừ demo_*) đều là frame. */
+/** Dự án chứa node (null nếu không nằm trong dự án nào). */
+export function projectOf(node) {
+  const root = rootOf(node);
+  return isProjectFrame(root) ? root : null;
+}
+
+/** Frame Common: nằm thẳng trên page (dùng chung cả page, kiểu cũ) hoặc thẳng trong frame dự án. */
+export function isCommonFrame(node) {
+  if (!node || node.type !== 'FRAME' || !isCommonName(node.name)) return false;
+  return isTopLevel(node) || isProjectFrame(node.parent);
+}
+
+const nonDemoChildren = (n) => (n.children || []).filter((c) => !isDemoName(c.name));
+
+/**
+ * Frame thư mục (tính năng): frame gốc (không phải dự án) hoặc frame con trực tiếp của dự án,
+ * được đánh dấu role=folder hoặc mọi layer con (trừ demo_*) đều là frame. Frame dựng từ PSD không bao giờ là thư mục.
+ */
 export function isFolderFrame(node) {
-  if (!node || node.type !== 'FRAME' || !isTopLevel(node) || isCommonRoot(node)) return false;
-  const kids = (node.children || []).filter((c) => !isDemoName(c.name));
+  if (!node || node.type !== 'FRAME' || isCommonName(node.name) || isProjectFrame(node)) return false;
+  if (!(isTopLevel(node) || isProjectFrame(node.parent))) return false;
+  if (pluginData(node, 'psdSource')) return false;
+  if (pluginData(node, 'role') === 'folder') return true;
+  const kids = nonDemoChildren(node);
   return kids.length > 0 && kids.every((c) => c.type === 'FRAME');
 }
 
@@ -41,15 +71,14 @@ export function isFolderFrame(node) {
  */
 export function commonDirOf(node) {
   const dirs = [];
-  for (let n = node && node.parent; n; n = n.parent) {
-    if (n.type === 'PAGE' || n.type === 'DOCUMENT') return null;
-    if (isTopLevel(n)) return isCommonRoot(n) ? dirs : null;
+  for (let n = node && node.parent; n && n.type !== 'PAGE' && n.type !== 'DOCUMENT'; n = n.parent) {
+    if (isCommonFrame(n)) return dirs;
     if (n.type === 'FRAME') dirs.unshift(n.name);
   }
   return null;
 }
 
-export const isInCommon = (node) => isCommonRoot(node) || commonDirOf(node) !== null;
+export const isInCommon = (node) => isCommonFrame(node) || commonDirOf(node) !== null;
 
 /** Group chỉ gồm vector (icon vẽ bằng vector) -> 1 ảnh. */
 function isVectorGroup(node) {
@@ -110,11 +139,11 @@ export function buildCommonIndex(commonFrames) {
 }
 
 /**
- * Selection -> đơn vị xuất.
- *  - {kind: 'common', node}               ảnh trong Common (cả frame Common / thư mục con / 1 ảnh)
- *  - {kind: 'screen', node, folder}       prefab màn hình; folder = tên frame thư mục ('' nếu frame gốc là prefab)
- *  - {kind: 'component', node}            component được chọn trực tiếp (ngoài Common)
- *  - {kind: 'instance', node}             instance được chọn trực tiếp (ngoài Common) -> prefab của component gốc
+ * Selection -> đơn vị xuất. `project`: frame dự án chứa đơn vị (null nếu kiểu cũ), để tra ảnh Common đúng dự án.
+ *  - {kind: 'common', node, project}            ảnh trong Common (cả frame Common / thư mục con / 1 ảnh)
+ *  - {kind: 'screen', node, folder, project}    prefab màn hình; folder = tên frame tính năng ('' nếu không có)
+ *  - {kind: 'component', node, project}         component được chọn trực tiếp (ngoài Common)
+ *  - {kind: 'instance', node, project}          instance được chọn trực tiếp (ngoài Common) -> prefab của component gốc
  * @returns {{units: any[], warnings: {node: any, message: string}[]}}
  */
 export function resolveUnits(selection) {
@@ -124,10 +153,31 @@ export function resolveUnits(selection) {
   const add = (unit) => {
     if (seen.has(unit.node.id)) return;
     seen.add(unit.node.id);
-    units.push(unit);
+    units.push({ ...unit, project: projectOf(unit.node) });
   };
   const demo = (node) => warnings.push({ node, message: 'Tên demo_*: không xuất sang Unity' });
-  const screen = (node, folder) => (isDemoName(node.name) ? demo(node) : add({ kind: 'screen', node, folder }));
+  const loose = (node, parent) =>
+    warnings.push({ node, message: `Nằm thẳng trong frame "${parent.name}" (không thuộc frame màn nào): không xuất` });
+  const screen = (node) => {
+    if (isDemoName(node.name)) return demo(node);
+    return add({ kind: 'screen', node, folder: isFolderFrame(node.parent) ? node.parent.name : '' });
+  };
+  const expandFolder = (folder) => {
+    for (const c of folder.children) {
+      if (isDemoName(c.name)) continue;
+      if (c.type === 'FRAME') screen(c);
+      else loose(c, folder);
+    }
+  };
+  const expandProject = (project) => {
+    for (const c of project.children) {
+      if (isDemoName(c.name)) continue;
+      if (isCommonFrame(c)) add({ kind: 'common', node: c });
+      else if (isFolderFrame(c)) expandFolder(c);
+      else if (c.type === 'FRAME') screen(c);
+      else loose(c, project);
+    }
+  };
 
   const visit = (node) => {
     if (node.type === 'SECTION') return node.children.forEach(visit);
@@ -139,12 +189,26 @@ export function resolveUnits(selection) {
     const root = rootOf(node);
     if (!root || !['FRAME', 'GROUP'].includes(root.type)) return undefined;
     if (isDemoName(root.name)) return demo(root);
-    if (!isFolderFrame(root)) return screen(root, '');
-    // Frame thư mục: chọn cả thư mục -> mọi frame con; chọn layer bên trong -> frame cấp 2 chứa nó.
-    if (node === root) return root.children.forEach((c) => (isDemoName(c.name) ? undefined : screen(c, root.name)));
-    let level2 = node;
-    while (level2.parent !== root) level2 = level2.parent;
-    return screen(level2, root.name);
+    // Đường đi từ gốc xuống node: [dự án] -> [tính năng] -> màn
+    const chain = [];
+    for (let n = node; n; n = n.parent) {
+      chain.unshift(n);
+      if (n === root) break;
+    }
+    let i = 0;
+    if (isProjectFrame(root)) {
+      if (node === root) return expandProject(root);
+      i = 1;
+      if (isDemoName(chain[1].name)) return demo(chain[1]);
+    }
+    const level = chain[i];
+    if (isFolderFrame(level)) {
+      if (node === level) return expandFolder(level);
+      const part = chain[i + 1];
+      return part.type === 'FRAME' ? screen(part) : loose(part, level);
+    }
+    if (level !== root && level.type !== 'FRAME') return loose(level, root);
+    return screen(level);
   };
   (selection || []).forEach(visit);
   return { units, warnings };

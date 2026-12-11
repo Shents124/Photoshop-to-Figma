@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupPathOf, gridPositions, contentBottom, fitBox } from '../src/code/layout.js';
+import { groupPathOf, gridPositions, contentBottom, fitBox, rightOf, pushApart } from '../src/code/layout.js';
 
 test('groupPathOf', () => {
   assert.equal(groupPathOf('Avatars/avatar_0'), 'Avatars');
@@ -39,4 +39,21 @@ test('contentBottom / fitBox', () => {
   assert.equal(contentBottom([]), null);
   assert.deepEqual(fitBox(kids, 40), { width: 485, height: 280 });
   assert.deepEqual(fitBox([], 40), { width: 100, height: 100 });
+});
+
+test('rightOf: node mới đặt bên phải các node đang có, hàng trên cùng', () => {
+  assert.deepEqual(rightOf([], 40, 40), { x: 40, y: 40 });
+  assert.deepEqual(rightOf([{ x: 40, y: 40, width: 400, height: 300 }, { x: 40, y: 400, width: 900, height: 10 }], 40, 40), { x: 980, y: 40 });
+});
+
+test('pushApart: chỉ đẩy node bị chồng, dây chuyền sang phải', () => {
+  // Common (0) lớn ra chồng lên tính năng 1; tính năng 1 bị đẩy lại chồng lên tính năng 2
+  const boxes = [
+    { x: 40, y: 40, width: 1000, height: 500 },
+    { x: 500, y: 40, width: 400, height: 300 },
+    { x: 940, y: 40, width: 400, height: 300 },
+    { x: 40, y: 2000, width: 400, height: 300 }, // hàng khác: không đụng
+  ];
+  assert.deepEqual(pushApart(boxes, 40), [40, 1080, 1520, 40]);
+  assert.deepEqual(pushApart([{ x: 0, y: 0, width: 10, height: 10 }, { x: 50, y: 0, width: 10, height: 10 }], 40), [0, 50]);
 });

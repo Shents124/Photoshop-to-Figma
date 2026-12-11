@@ -1,9 +1,9 @@
 // Frame Figma -> JSON cho Unity (unity/com.zbase.figma-to-unity dựng prefab uGUI từ file này).
 //
-// Cấu trúc file (src/code/figma-structure.js):
-//  - Frame "Common"             -> sprite dùng chung (frame con = thư mục con), layer cùng tên ở màn khác dùng lại sprite này
-//  - Frame gốc chỉ chứa frame   -> thư mục; mỗi frame con = 1 prefab <Gốc>/<Con>
-//  - Frame gốc khác             -> prefab <Tên>
+// Cấu trúc file (src/code/figma-structure.js): Dự án > Tính năng > Phần
+//  - Frame "Common" của dự án   -> sprite dùng chung (frame con = thư mục con), layer cùng tên trong CÙNG dự án dùng lại sprite này
+//  - Frame tính năng            -> thư mục; mỗi frame con = 1 prefab <Tính năng>/<Phần> (không có thư mục dự án)
+//  - Frame có nội dung          -> prefab <Tên>
 //  - Component phức tạp         -> prefab Components/<tên>
 //  - Text: xuất mọi text (trừ demo_*). Tuỳ chọn txtOnly (đang tắt): chỉ xuất text tên txt_*
 //
@@ -31,7 +31,7 @@ import {
 } from './unity-layout.js';
 import { isDemoName, isTxtName } from '../common/naming.js';
 import { shareName, ASPECT_TOLERANCE } from './shared.js';
-import { resolveUnits, buildCommonIndex, commonDirOf, isCommonRoot, rootOf } from './figma-structure.js';
+import { resolveUnits, buildCommonIndex, commonDirOf, isCommonFrame, projectOf } from './figma-structure.js';
 
 /** Cách xuất TEXT: chữ TextMeshPro, chữ Legacy (UnityEngine.UI.Text) hoặc render thành ảnh. */
 export const TEXT_MODES = ['tmp', 'legacy', 'image'];
@@ -131,7 +131,8 @@ class Exporter {
     this.textNodes = 0;
     this.demoSkipped = [];
     this.textSkipped = [];
-    this.common = buildCommonIndex([]);
+    this.common = buildCommonIndex([]); // ảnh Common của dự án đang xuất (đổi theo từng đơn vị)
+    this.commonScope = ''; // id dự án đang xuất ('' = Common dùng chung cả page, kiểu cũ)
     this.commonSprites = new Map(); // id node trong Common -> key sprite
     this.commonUses = 0;
     this.sprites = new Map(); // key -> {key, path, bytes}
@@ -256,7 +257,9 @@ class Exporter {
     const n = entry.node;
     if (this.commonSprites.has(n.id)) return this.commonSprites.get(n.id);
     const main = n.type === 'COMPONENT_SET' ? n.defaultVariant || n.children[0] : n.type === 'INSTANCE' ? await n.getMainComponentAsync() : n;
-    const slot = main && main.type === 'COMPONENT' ? this.componentId(main) : `common_${this.fileId}_${entry.name || n.id}`;
+    // Slot theo tên (đổi thư mục Common vẫn tìm lại được), kèm id dự án để 2 dự án cùng có "btn_red" không lẫn nhau.
+    const scope = this.commonScope ? `${this.commonScope}_` : '';
+    const slot = main && main.type === 'COMPONENT' ? this.componentId(main) : `common_${this.fileId}_${scope}${entry.name || n.id}`;
     const target = { slot, shared: true };
     const path = assetPath(entry.path);
     let sprite;
@@ -662,18 +665,45 @@ export async function exportUnity(selection, { fileName, fileId = '', textMode =
   const ex = new Exporter(progress, textMode, txtOnly);
   ex.fileId = fileId || 'local';
   for (const w of warnings) ex.warn(w.node, w.message);
-  // Bảng tên ảnh Common: mọi frame Common trong file + frame Common chứa phần được chọn.
-  const commons = [...commonFrames];
-  for (const u of units) if (u.kind === 'common') commons.push(rootOf(u.node));
-  ex.common = buildCommonIndex(commons.filter(isCommonRoot));
-  for (const d of ex.common.duplicates) {
-    ex.warn('Common', `Nhiều ảnh tên "${d.name}" (${d.paths.join(', ')}): layer cùng tên dùng ảnh đầu tiên`);
+  const projects = [...new Set(units.map((u) => u.project).filter(Boolean))];
+  if (projects.length > 1) {
+    ex.warn(
+      'Dự án',
+      `Đang xuất ${projects.length} dự án cùng lúc (${projects.map((p) => p.name).join(', ')}): Unity không có thư mục dự án nên prefab / sprite cùng tên sẽ bị đổi tên _2. Nên xuất từng dự án vào project Unity của nó`,
+    );
   }
+  // Bảng tên ảnh Common theo dự án: mọi frame Common trong file + frame Common chứa phần được chọn.
+  const commons = [...commonFrames];
+  for (const u of units) if (u.kind === 'common') commons.push(u.node);
+  const byScope = new Map(); // id dự án ('' = kiểu cũ) -> frame Common
+  for (const c of commons) {
+    let f = c;
+    while (f && !isCommonFrame(f)) f = f.parent;
+    if (!f) continue;
+    const project = projectOf(f);
+    const key = project ? project.id : '';
+    if (!byScope.has(key)) byScope.set(key, new Map());
+    byScope.get(key).set(f.id, f);
+  }
+  const indexes = new Map();
+  const useScope = (project) => {
+    const key = project ? project.id : '';
+    if (!indexes.has(key)) {
+      const index = buildCommonIndex([...(byScope.get(key) || new Map()).values()]);
+      for (const d of index.duplicates) {
+        ex.warn(project ? `${project.name}/Common` : 'Common', `Nhiều ảnh tên "${d.name}" (${d.paths.join(', ')}): layer cùng tên dùng ảnh đầu tiên`);
+      }
+      indexes.set(key, index);
+    }
+    ex.common = indexes.get(key);
+    ex.commonScope = key;
+  };
 
   let commonCount = 0;
   for (let i = 0; i < units.length; i++) {
-    const { kind, node, folder } = units[i];
+    const { kind, node, folder, project } = units[i];
     if (progress) progress(i, units.length, node.name);
+    useScope(project);
     if (kind === 'common') commonCount += await ex.exportCommon(node);
     else if (kind === 'component') await ex.componentPrefab(node);
     else if (kind === 'instance') {

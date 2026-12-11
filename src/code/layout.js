@@ -49,3 +49,39 @@ export function fitBox(children, padding = 40, minSize = 100) {
   }
   return { width: Math.max(minSize, right + padding), height: Math.max(minSize, bottom + padding) };
 }
+
+/** Vị trí cho node mới xếp bên phải các node đang có (toạ độ trong cha), hàng trên cùng. */
+export function rightOf(children, gap = 40, padding = 40) {
+  let right = null;
+  for (const c of children) right = right === null ? c.x + c.width : Math.max(right, c.x + c.width);
+  return { x: right === null ? padding : right + gap, y: padding };
+}
+
+/**
+ * Đẩy sang phải các node chồng lên nhau (vd frame Common / màn vừa lớn ra sau khi import), giữ nguyên node không chồng.
+ * @param {{x: number, y: number, width: number, height: number}[]} boxes
+ * @returns {number[]} x mới theo thứ tự đầu vào
+ */
+export function pushApart(boxes, gap = 40) {
+  const xs = boxes.map((b) => b.x);
+  const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].x - boxes[b].x || a - b);
+  const placed = [];
+  for (const i of order) {
+    const b = boxes[i];
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const j of placed) {
+        const o = boxes[j];
+        const vertical = b.y < o.y + o.height && o.y < b.y + b.height;
+        const horizontal = xs[i] < xs[j] + o.width && xs[j] < xs[i] + b.width;
+        if (vertical && horizontal) {
+          xs[i] = xs[j] + o.width + gap;
+          moved = true;
+        }
+      }
+    }
+    placed.push(i);
+  }
+  return xs;
+}

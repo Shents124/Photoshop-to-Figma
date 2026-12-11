@@ -21,6 +21,7 @@ Tên layer trong Photoshop được giữ nguyên khi sang Figma và Unity, và 
 | 5 | Dữ liệu mẫu đặt `demo_…` | `demo_avatar`, `demo_list` | để lẫn với layer thật |
 | 6 | Text dev cần đổi nội dung đặt `txt_…` | `txt_score`, `txt_player_name` | `100`, `Player Name` |
 | 7 | Đã giao cho dev thì **không đổi tên** nữa | | |
+| 8 | Tên file PSD: `{dự án}_{tính năng}_{phần}` | `Warrior_Leaderboard_tab_1.psd` | `Leaderboard tab 1.psd`, `Daily_Reward_Warrior.psd` |
 
 ---
 
@@ -73,9 +74,10 @@ Tool chỉ xử lý đặc biệt 2 tiền tố là **`demo_`** và **`txt_`** (
 
 Tool gộp ảnh dùng chung **theo tên**:
 
-- **Khi đưa PSD vào Figma**: layer **cùng tên và cùng hình** với layer ở màn khác được gộp thành một ảnh dùng chung.
+- **Khi đưa PSD vào Figma**: layer **cùng tên và cùng hình** với layer ở màn khác **của cùng dự án** được gộp thành một ảnh dùng chung.
   Hai ảnh khác kích thước nhưng cùng hình vẫn được gộp.
-- **Khi xuất sang Unity**: layer **trùng tên** với một ảnh trong frame `Common` sẽ dùng luôn ảnh đó.
+- **Khi xuất sang Unity**: layer **trùng tên** với một ảnh trong frame `Common` **của dự án đó** sẽ dùng luôn ảnh đó.
+- Mỗi dự án có `Common` riêng: `btn_red` của Warrior và `btn_red` của Kingdom là hai ảnh khác nhau, không lẫn.
 
 Từ đó suy ra cách đặt tên:
 
@@ -83,7 +85,7 @@ Từ đó suy ra cách đặt tên:
 - **Ảnh khác nhau → phải khác tên**, kể cả khi vai trò giống nhau. Nền popup Shop và nền popup Reward khác hình,
   nên đặt `bg_popup_shop` và `bg_popup_reward`, **không** đặt chung là `bg`.
 - **Tránh tên chung chung** như `bg`, `icon`, `frame`, `line` đứng một mình. Thêm ngữ cảnh: `bg_slot`, `icon_gem`, `line_divider`.
-  Nếu frame `Common` có ảnh tên `bg`, mọi layer tên `bg` ở mọi màn sẽ dùng ảnh đó.
+  Nếu frame `Common` có ảnh tên `bg`, mọi layer tên `bg` ở mọi màn của dự án sẽ dùng ảnh đó.
 - Cùng ảnh nhưng **kéo giãn lệch tỉ lệ** (nút rộng 200 và rộng 300 cùng chiều cao) thì không được gộp, và trong Unity sẽ bị méo.
   Báo dev xử lý loại ảnh này (9-slice).
 
@@ -121,15 +123,32 @@ Chỉ tính phần đầu tên: `btn_demo` hay `demon_icon` **không** phải la
 - Layer là ảnh đã có sẵn component trong Figma (avatar, icon cắt sẵn): đặt **tên trùng tên component**
   (`avatar_0` hoặc `avatars/avatar_0`) và gắn **nhãn đỏ** (chuột phải vào layer → Red).
 
-## 9. Tên file PSD và tên frame trong Figma
+## 9. Tên file PSD
 
-- **Tên file PSD** thành tên frame trong Figma, rồi thành tên prefab trong Unity. Đặt theo tên màn: `Leaderboard_tab_1.psd`, `Home.psd`.
-- File đưa vào Figma là bản `<tên>_export.psd`, nên frame có đuôi `_export`. **Đổi tên frame** thành tên màn
-  (`Leaderboard_tab_1`) **trước lần xuất Unity đầu tiên**.
-- Tên frame là tên thư mục / prefab trong Unity: không dấu, không khoảng trắng, nối bằng `_`. Viết hoa chữ đầu được (`Leaderboard`, `Btn`).
-- Cách sắp frame trong Figma:
-  - Frame **`Common`** chứa ảnh dùng chung. Frame con bên trong là thư mục: `Common/Btn`, `Common/Icon_main`.
-  - Màn có nhiều phần: frame **`Leaderboard`** chứa các frame `Leaderboard_tab_1`, `Leaderboard_tab_2`… Mỗi frame con thành một prefab.
+Một page Figma chứa nhiều dự án. Tên file PSD cho plugin biết màn thuộc **dự án** nào, **tính năng** nào:
+
+```
+{dự án}_{tính năng}_{phần}.psd
+
+Warrior_Leaderboard_tab_1.psd   →  Figma: Warrior › Leaderboard › Leaderboard_tab_1
+Warrior_Leaderboard_tab_2.psd   →         Warrior › Leaderboard › Leaderboard_tab_2
+Warrior_Shop_main.psd           →         Warrior › Shop › Shop_main
+Kingdom_Shop_main.psd           →         Kingdom › Shop › Shop_main
+```
+
+- Tool tách tên ở **2 dấu `_` đầu tiên**. Vì vậy tên dự án và tên tính năng **không được chứa `_`**:
+  viết `DailyReward`, không viết `Daily_Reward`. Phần sau cùng thì được có `_` (`tab_1`, `main_bottom`).
+- Không dấu, không khoảng trắng. Viết hoa chữ đầu được (`Warrior`, `Leaderboard`).
+- Trong Unity không có thư mục dự án: màn `Warrior_Leaderboard_tab_1` thành prefab `Leaderboard/Leaderboard_tab_1`.
+- File đưa vào Figma là bản `<tên>_export.psd`; đuôi `_export` được **tự bỏ**, không cần đổi tên frame.
+- Tên sai dạng (vd `Leaderboard_tab.psd`, thiếu phần) → plugin cảnh báo, frame nằm thẳng trên page, không vào dự án nào.
+- **Sửa PSD rồi import lại** với **cùng tên file**: plugin thay frame cũ ngay tại chỗ, giữ constraints đã đặt.
+  Đổi tên file thì plugin coi là màn mới.
+
+Plugin tự tạo frame dự án, frame tính năng và frame `Common` của dự án. Artist chỉ cần:
+- trong **`Common`** của dự án, tạo frame con làm thư mục ảnh dùng chung (`Common/Btn`, `Common/Icon_main`)
+  rồi kéo ảnh từ `Common/_Unsorted` vào đúng chỗ;
+- không kéo màn của dự án này sang dự án khác.
 
 ## 10. Không đổi tên sau khi đã giao dev
 
@@ -145,4 +164,5 @@ Cần đổi tên thì báo dev trước.
 - [ ] Ảnh giống nhau ở các màn đặt cùng tên; ảnh khác nhau đặt khác tên, không dùng tên trống nghĩa như `bg`, `icon`.
 - [ ] Dữ liệu mẫu đã đặt `demo_…`.
 - [ ] Text cần đổi nội dung đặt `txt_…`; chữ trang trí đã Rasterize.
-- [ ] Trong Figma: frame đã đổi tên bỏ đuôi `_export`; dòng **"Sẽ xuất: …"** trong tab Figma → Unity ra đúng prefab mong muốn.
+- [ ] Tên file PSD đúng dạng `{dự án}_{tính năng}_{phần}`; tên dự án / tính năng không có `_`.
+- [ ] Trong Figma: màn nằm đúng `Dự án › Tính năng`; dòng **"Sẽ xuất: …"** trong tab Figma → Unity ra đúng prefab mong muốn.

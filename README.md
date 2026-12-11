@@ -10,10 +10,10 @@ Bộ công cụ đưa UI từ file Photoshop sang Figma, rồi dựng thành **p
 
 ```
  ARTIST                                                                  DEV (Unity)
- Photoshop   PSD gốc ── export-for-figma.jsx ──▶ <tên>_export.psd
+ Photoshop   Warrior_Leaderboard_tab_1.psd ── export-for-figma.jsx ──▶ …_export.psd
                                                       │
  Figma       Tab "PSD → Figma" ◀──────────────────────┘
-             sắp frame (Common, thư mục màn)
+             tự xếp: Warrior › Leaderboard › Leaderboard_tab_1 (+ Warrior › Common)
              Tab "Figma → Unity" ──▶ <tên>.unity.json ──────────────▶   Tools → Figma → Unity
                                                                          Prefab, Sprite, Sprite dùng chung
                                                                          (cập nhật tại chỗ khi import lại)
@@ -105,10 +105,13 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
    (chuột phải vào layer → Red).
 3. Text cần đổi nội dung hoặc dịch: để là **text layer** (nên đặt tên `txt_*`, vd `txt_score`), chỉ dùng effect đơn giản
    (1 stroke màu trơn, drop shadow). Tiêu đề trang trí phức tạp thì để thành ảnh.
-4. Lưu PSD với **Maximize compatibility** bật.
-5. Chạy script `export-for-figma.jsx` (xem [Cài đặt](#2-script-photoshop)). Script tạo `<tên>_export.psd` và
-   `<tên>_export_report.txt` cạnh file gốc. **File gốc không bị sửa.**
-6. Đọc báo cáo:
+4. **Đặt tên file PSD** dạng **`{dự án}_{tính năng}_{phần}`**, vd `Warrior_Leaderboard_tab_1.psd`, `Warrior_Shop_main.psd`.
+   - Tên dự án và tên tính năng **không chứa `_`** (`Warrior`, `Leaderboard`, `DailyReward`); phần thì được (`tab_1`).
+   - Plugin dựa vào tên này để đặt frame vào đúng dự án / tính năng (xem [cấu trúc](#cấu-trúc-figma-để-xuất-unity)).
+5. Lưu PSD với **Maximize compatibility** bật.
+6. Chạy script `export-for-figma.jsx` (xem [Cài đặt](#2-script-photoshop)). Script tạo `<tên>_export.psd` và
+   `<tên>_export_report.txt` cạnh file gốc. **File gốc không bị sửa.** Đuôi `_export` được plugin tự bỏ.
+7. Đọc báo cáo:
    - Mục **CẦN ĐẶT LẠI TÊN**: sửa tên trong file gốc rồi chạy lại script.
    - Mục **Đã đổi tên sang snake_case**: script đã tự đổi trong bản export. Nên sửa luôn file gốc cho thống nhất.
 
@@ -118,16 +121,15 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
    - *Layer cùng tên + cùng hình (được khác kích thước) với màn đã import → component dùng chung*
    - *Tính cả layer lặp lại trong cùng 1 file PSD*
    - *Text layer → chữ Figma*
-3. Đọc kết quả hiện trong plugin:
+3. Plugin tự xếp frame theo tên file: `Warrior_Leaderboard_tab_1_export.psd` → frame dự án **`Warrior`** › frame tính năng
+   **`Leaderboard`** › frame màn **`Leaderboard_tab_1`** (chưa có frame dự án / tính năng thì plugin tạo). Không cần đổi tên frame.
+4. Đọc kết quả hiện trong plugin:
    - **Font thiếu** → cài font rồi import lại.
    - **Tên mặc định** → đặt lại tên trong PSD gốc, chạy lại script, import lại.
-   - **Component dùng chung** vừa tạo (nằm trong frame **Common → `_Unsorted`**).
-4. **Đổi tên frame** bỏ đuôi `_export` (vd `Leaderboard_tab_1_export` → `Leaderboard_tab_1`) trước lần xuất Unity đầu tiên:
-   tên frame thành tên prefab.
-5. **Sắp xếp frame** theo [cấu trúc xuất Unity](#cấu-trúc-figma-để-xuất-unity):
-   - Frame **`Common`**: tạo frame con theo thư mục sprite dùng chung (`Btn`, `Icon_main`, `Icon_gear`…), kéo ảnh / component
-     dùng chung từ `_Unsorted` vào đúng frame con.
-   - Màn tính năng nhiều phần (`Leaderboard_tab_1`, `Leaderboard_tab_2`…): tạo frame **`Leaderboard`** và kéo các frame màn vào.
+   - **Tên file chưa đúng dạng** → frame nằm thẳng trên page, không vào dự án nào. Đổi tên file rồi import lại.
+   - **Component dùng chung** vừa tạo (nằm trong **`<Dự án>` › `Common` › `_Unsorted`**).
+5. Trong frame **`Common`** của dự án: tạo frame con theo thư mục sprite dùng chung (`Btn`, `Icon_main`, `Icon_gear`…),
+   kéo ảnh / component dùng chung từ `_Unsorted` vào đúng frame con.
 6. Đặt **constraints** cho layer cần bám cạnh màn hình. Mặc định mọi layer neo góc trên-trái.
    - Thanh trên: *Top*. Nút góc phải: *Right*.
    - Nền: *Left & Right* + *Top & Bottom*.
@@ -135,7 +137,8 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 
 #### Bước 3 – Xuất cho Unity (Figma)
 1. Trên canvas, chọn phần cần xuất. Plugin hiện trước dòng **"Sẽ xuất: …"** (prefab nào, sprite dùng chung nào).
-   - Frame thư mục (`Leaderboard`) → mọi prefab bên trong. Chọn 1 frame màn (hoặc layer bên trong) → chỉ prefab đó.
+   - Frame dự án (`Warrior`) → Common của dự án + mọi prefab. **Mỗi lần xuất 1 dự án** (Unity không có thư mục dự án).
+   - Frame tính năng (`Leaderboard`) → mọi prefab bên trong. Chọn 1 frame màn (hoặc layer bên trong) → chỉ prefab đó.
    - Frame `Common` hoặc 1 frame con của nó (`Common/Btn`) → sprite dùng chung.
    - Chọn nhiều frame, hoặc cả section chứa frame, cũng được.
 2. Tab **Figma → Unity**: chọn kiểu text (**TextMeshPro** / **Legacy Text** / **Ảnh**) → **Xuất JSON cho Unity**.
@@ -165,7 +168,7 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 ### Khi có thay đổi
 | Thay đổi | Làm |
 |---|---|
-| Art đổi trong PSD | Artist chạy lại script → import lại PSD vào Figma, **xoá frame cũ**; frame mới đổi tên như cũ và kéo vào đúng frame thư mục (vd `Leaderboard`) → xuất → dev bấm **Import lại** |
+| Art đổi trong PSD | Artist chạy lại script → import lại PSD (cùng tên file) vào Figma: plugin **thay frame cũ** tại đúng chỗ, giữ **constraints** đã đặt → xuất → dev bấm **Import lại** |
 | Sửa trực tiếp trong Figma | Artist xuất lại → dev **Import lại** |
 | Dev muốn sắp xếp lại asset trong Unity | Di chuyển / đổi tên prefab, sprite thoải mái; lần import sau vẫn cập nhật đúng file đó |
 
@@ -185,7 +188,11 @@ Cài xong sẽ có menu **Tools → Figma → Unity**.
 | Sprite nằm trong `_Unsorted/` | Ảnh nằm thẳng trong `Common` hoặc trong `Common/_Unsorted` → kéo vào frame con đúng nhóm (`Common/Btn`), hoặc kéo sprite vào thư mục con trong Unity |
 | Text có trong Figma mà không có trong Unity | Tên (hoặc tên group cha) bắt đầu bằng `demo_` → không xuất |
 | Layer dùng nhầm sprite của Common | Layer trùng tên với 1 ảnh trong `Common` (so snake_case, bỏ `copy N`) → đổi tên layer nếu là ảnh khác |
-| Prefab có đuôi `_export` | Frame vẫn mang tên file `<tên>_export` → đổi tên frame trong Figma trước lần xuất đầu tiên |
+| Frame PSD nằm thẳng trên page, không vào dự án | Tên file chưa đúng dạng `{dự án}_{tính năng}_{phần}` (thiếu phần, hoặc thiếu `_`) → đổi tên file, import lại (frame cũ được thay) |
+| Màn vào nhầm dự án / tính năng | Tên dự án / tính năng có `_`: `Warrior_Daily_Reward_main` → tính năng `Daily`, phần `Reward_main`. Bỏ `_` trong tên dự án / tính năng (`Warrior_DailyReward_main`) |
+| Import lại mà constraints mất | Layer đã đổi tên hoặc chuyển group trong PSD → constraints khớp theo đường dẫn tên layer, đặt lại cho layer đó |
+| Layer không dùng ảnh Common của dự án khác | Đúng quy tắc: mỗi dự án chỉ dùng `Common` của chính nó. Cần dùng thì copy ảnh sang `Common` của dự án này |
+| Frame dự án tạo tay bị xuất thành 1 prefab / thư mục | Frame dự án cần có frame `Common` bên trong (hoặc do plugin tạo khi import PSD) |
 | Ra 1 prefab `Leaderboard` thay vì từng tab | Frame `Leaderboard` có layer không phải frame (ảnh, text, group…) → chỉ là thư mục khi **mọi** layer con là frame |
 | Sprite có hậu tố `_2` | Trùng tên file với sprite của layer / component khác → đặt tên layer khác nhau |
 | Có prefab `Home_2` | Có 2 frame cùng tên trong cùng thư mục khi xuất → xoá frame cũ trong Figma |
@@ -214,36 +221,57 @@ Tên layer đi thẳng thành tên node Figma, tên GameObject và tên file spr
 - So khớp layer ↔ component cũng theo snake_case: `Btn Close`, `btnClose`, `btn_close` được coi là một.
 
 ### Cấu trúc Figma để xuất Unity
-Cây frame trên canvas quyết định prefab và thư mục trong Unity. "Frame gốc" là frame nằm thẳng trên page (hoặc trong section).
+Một page chứa nhiều dự án. Cây frame trên canvas quyết định prefab và thư mục trong Unity:
+**Dự án › Tính năng › Phần**. Plugin tự dựng cây này khi import PSD tên `{dự án}_{tính năng}_{phần}`.
 
 ```
-Figma (page)                         Unity
-├─ Common                            ── Sprite dùng chung ──
-│  ├─ Btn                            Btn/
-│  │  ├─ btn_red                       btn_red.png
-│  │  └─ btn_green                     btn_green.png
-│  ├─ Icon_main                      Icon_main/ …
-│  ├─ _Unsorted (plugin tự tạo)      _Unsorted/ …
-│  └─ popup_frame (component phức tạp) → Prefab/Components/popup_frame.prefab
-├─ Leaderboard        (thư mục)      ── Prefab ──                         ── Sprite ──
-│  ├─ Leaderboard_tab_1 (prefab)     Leaderboard/Leaderboard_tab_1.prefab  Leaderboard/Leaderboard_tab_1/*.png
-│  └─ Leaderboard_tab_2 (prefab)     Leaderboard/Leaderboard_tab_2.prefab  Leaderboard/Leaderboard_tab_2/*.png
-└─ Home               (prefab)       Home.prefab                           Home/*.png
+Figma (page)                           Unity (project của Warrior — không có thư mục dự án)
+├─ Warrior            (dự án)
+│  ├─ Common                           ── Sprite dùng chung ──
+│  │  ├─ Btn                           Btn/
+│  │  │  ├─ btn_red                      btn_red.png
+│  │  │  └─ btn_green                    btn_green.png
+│  │  ├─ Icon_main                     Icon_main/ …
+│  │  ├─ _Unsorted (plugin tự tạo)     _Unsorted/ …
+│  │  └─ popup_frame (component phức tạp) → Prefab/Components/popup_frame.prefab
+│  ├─ Leaderboard     (tính năng)      ── Prefab ──                         ── Sprite ──
+│  │  ├─ Leaderboard_tab_1 (phần)      Leaderboard/Leaderboard_tab_1.prefab  Leaderboard/Leaderboard_tab_1/*.png
+│  │  └─ Leaderboard_tab_2             Leaderboard/Leaderboard_tab_2.prefab  Leaderboard/Leaderboard_tab_2/*.png
+│  └─ Shop
+│     └─ Shop_main                     Shop/Shop_main.prefab                 Shop/Shop_main/*.png
+└─ Kingdom            (dự án khác: Common riêng, xuất riêng cho project Unity của nó)
+   ├─ Common
+   └─ …
 ```
 
-| Frame gốc | Thành |
-|---|---|
-| Tên **`Common`** (không phân biệt hoa thường) | Chỉ sinh **sprite dùng chung**. Frame con = thư mục con (lồng nhiều cấp được); ảnh nằm thẳng trong Common → `_Unsorted/`. Component phức tạp trong Common → prefab `Components/…`. Text trong Common bỏ qua |
-| **Mọi** layer con đều là frame (trừ `demo_*`) | **Thư mục**: mỗi frame con trực tiếp = 1 prefab `<Thư mục>/<Frame con>` |
-| Còn lại (có ảnh, text, group…) | **1 prefab** `<Tên>`. Frame lồng bên trong = GameObject (không tách prefab) |
+| Frame | Nhận ra khi | Thành |
+|---|---|---|
+| **Dự án** | Nằm thẳng trên page (hoặc trong section) **và** có frame `Common` bên trong, hoặc do plugin tạo khi import PSD | Không sinh gì riêng; chỉ là phạm vi: ảnh dùng chung / Common **không dùng chéo giữa các dự án** |
+| **`Common`** (không phân biệt hoa thường) | Nằm thẳng trong dự án | Chỉ sinh **sprite dùng chung**. Frame con = thư mục con (lồng nhiều cấp được); ảnh nằm thẳng trong Common → `_Unsorted/`. Component phức tạp trong Common → prefab `Components/…`. Text trong Common bỏ qua |
+| **Tính năng** | Nằm thẳng trong dự án; do plugin tạo, hoặc **mọi** layer con là frame (trừ `demo_*`) | **Thư mục**: mỗi frame con trực tiếp = 1 prefab `<Tính năng>/<Phần>` |
+| **Phần** (màn) | Frame con của tính năng; frame dựng từ PSD luôn là màn | **1 prefab**. Frame lồng bên trong = GameObject (không tách prefab) |
 
-**Dùng ảnh Common theo tên.** Khi xuất, plugin quét mọi frame `Common` trong file (mọi page):
+- Frame có nội dung nằm thẳng trong dự án (không qua tính năng) → prefab `<Tên>`.
+- Layer không phải frame nằm thẳng trong dự án / tính năng → bỏ qua, có cảnh báo.
+- Chọn 2 dự án cùng lúc khi xuất → cảnh báo: prefab / sprite trùng tên sẽ bị đổi `_2`.
+- **Kiểu cũ** (không có frame dự án) vẫn chạy: frame `Common` nằm thẳng trên page dùng chung cho các frame ngoài dự án;
+  frame gốc chỉ chứa frame = thư mục; frame gốc khác = prefab.
+
+**Import lại PSD** (cùng tên file, có hay không đuôi `_export`, không phân biệt hoa thường; frame cũ ở page nào cũng tìm thấy):
+- Frame cũ đã nằm trong dự án → frame mới **thay đúng chỗ** đó (cùng vị trí, thứ tự layer, tên frame). Artist kéo màn sang tính năng khác thì lần sau vẫn ở đó.
+- Frame cũ kiểu cũ (nằm ngoài dự án) và tên file đúng dạng → frame mới vào dự án / tính năng theo tên, frame cũ bị xoá.
+- **Constraints** đã đặt trên frame cũ được chép sang layer cùng **đường dẫn tên** (`panel/btn_close`; tên trùng cùng cấp tính theo thứ tự).
+  Layer chỉ có ở frame cũ (đã bỏ khỏi PSD, hoặc thêm tay trong Figma) bị xoá theo, plugin liệt kê trong cảnh báo.
+- Frame mới giữ id màn của frame cũ → Unity cập nhật **đúng prefab cũ**, ở chỗ của nó. Prefab cũ nằm ở đường dẫn kiểu cũ thì vẫn ở đó;
+  muốn chuyển sang `<Tính năng>/<Phần>` thì dev di chuyển prefab trong Unity (hoặc xoá để import tạo mới).
+
+**Dùng ảnh Common theo tên.** Khi xuất, plugin quét mọi frame `Common` trong file (mọi page) và chỉ dùng `Common` **của cùng dự án**:
 - Layer ảnh trong màn (không phải frame / group / text) **trùng tên** với ảnh trong Common → `Image` dùng luôn sprite Common,
   không tạo file riêng. Tên so dạng snake_case, bỏ `copy N`: `btn_red copy` = `btn_red`.
 - Kích thước được khác (sprite kéo theo khung layer). Lệch tỉ lệ khung > 8% → cảnh báo *"ảnh sẽ bị kéo giãn"*.
 - Instance của component nằm trong Common → sprite / prefab theo thư mục Common.
 - Hai ảnh cùng tên trong Common → cảnh báo, dùng ảnh đầu tiên.
-- Chuyển ảnh sang frame con khác của Common: sprite đã có trong Unity vẫn được nhận lại (theo tên), không sinh file mới.
+- Chuyển ảnh sang frame con khác của Common: sprite đã có trong Unity vẫn được nhận lại (theo tên + dự án), không sinh file mới.
 
 **Text.** Mọi TEXT được xuất thành TextMeshPro / Legacy Text (hoặc ảnh nếu chọn chế độ Ảnh), **trừ** text tên `demo_*`
 hoặc nằm trong group `demo_*`. Nên đặt tên `txt_*` (vd `txt_score`) cho text dev cần gán dữ liệu.
@@ -314,18 +342,22 @@ Thêm vài lưu ý kỹ thuật:
   2. Không có thì khớp **phần cuối** sau `/`: layer `avatar_0` ↔ `Avatars/avatar_0`, chỉ khi phần cuối đó là duy nhất.
      Nhiều component cùng phần cuối (`Icons/close`, `Buttons/close`) → layer `close` thành ảnh thường, kèm cảnh báo.
 - Instance cùng tỉ lệ với component → scale cả nội dung; khác tỉ lệ → resize.
-- Mỗi lần import tạo **frame mới** (đặt bên phải nội dung cũ), không ghi đè.
+- Frame đặt theo tên file `{dự án}_{tính năng}_{phần}` (tách ở 2 dấu `_` đầu, bỏ đuôi `_export`): `<Dự án>` › `<Tính năng>` › `<Tính năng>_<phần>`.
+  Frame dự án / tính năng nhận theo tên (so snake_case) hoặc pluginData `role`, nên đổi hoa thường không tạo trùng.
+  Màn mới xếp bên phải các màn đang có; frame dự án / tính năng tự co giãn, frame bị chồng lên nhau được đẩy sang phải.
+- Import lại cùng file → **thay frame cũ**, giữ constraints (xem [Import lại PSD](#cấu-trúc-figma-để-xuất-unity)).
 - Frame có layer ẩn, khoá `_PSD preview` (ảnh tổng hợp của PSD) để bật lên so sánh.
 - Kết quả hiện trong plugin: layer nào dùng component nào, component dùng chung nào được tạo, cảnh báo và lỗi.
 
-**Component dùng chung (frame `Common`)**: bật mặc định. Khi import file PSD thứ 2, 3…:
-- Mỗi layer ảnh được so với các ảnh đã import từ **file PSD khác** theo hai điều kiện:
+**Component dùng chung (frame `Common` của dự án)**: bật mặc định. Khi import file PSD thứ 2, 3… **của cùng dự án**:
+- Mỗi layer ảnh được so với các ảnh đã import từ **file PSD khác trong cùng dự án** theo hai điều kiện:
   - **cùng tên layer**: so dạng snake_case, bỏ đuôi `copy N` (`btn_close copy` = `btn_close`);
   - **cùng hình, được khác kích thước**: so ảnh thu nhỏ 16×16 và tỉ lệ khung (lệch ≤ 8%).
     Icon 64px ở màn này và 80px ở màn kia vẫn gộp.
 
   Đủ cả hai thì:
-  - tạo component `<tên layer>` trong frame **`Common` → `_Unsorted`** (chưa có frame Common thì plugin tạo trên page hiện tại).
+  - tạo component `<tên layer>` trong **`<Dự án>` › `Common` › `_Unsorted`** (chưa có thì plugin tạo).
+    Hai dự án cùng có `btn_red` là hai component riêng, không gộp chéo.
     Ảnh của component lấy **bản lớn nhất** trong nhóm, để thu nhỏ không bị vỡ. Artist kéo component sang frame con
     (`Common/Btn`…) để chọn thư mục sprite trong Unity;
   - layer mới thành instance, scale về đúng kích thước của layer;
@@ -341,7 +373,8 @@ Thêm vài lưu ý kỹ thuật:
 - Đổi tên / chuyển nhóm component thoải mái: plugin nhận component theo pluginData `shareName` (tên lúc tạo) + `thumb` / `pixelHash`.
 - Không gộp: text layer, layer nhỏ hơn 64 px², layer tên mặc định (`Layer 12`, `Vector Smart Object`), layer `demo_*`,
   layer đã khớp component theo tên.
-- **Import lại cùng file PSD** (cùng tên file) không bị coi là trùng với frame cũ của chính nó.
+- **Import lại cùng file PSD** (cùng tên file) không bị coi là trùng với frame cũ của chính nó (frame cũ bị thay, không tính).
+- Component set / component khớp theo tên: dùng component ngoài mọi dự án (thư viện chung) hoặc của cùng dự án, không lấy của dự án khác.
 - Ảnh cũ ở màn trước được so theo **tên hiện tại** trong Figma: đổi tên ảnh đó trong Figma thì nó không còn khớp.
 - Frame import từ bản plugin cũ chưa có ảnh thu nhỏ: chỉ gộp khi giống hệt pixel → import lại PSD đó một lần nếu cần.
 - Component tạo bằng bản plugin cũ (page `Shared`) vẫn được dùng lại và vẫn xuất được; nên kéo sang frame `Common`.
@@ -380,9 +413,9 @@ Thêm vài lưu ý kỹ thuật:
   - không sinh bản trùng, kể cả khi lần sau chọn thư mục khác.
 - Muốn tạo lại ở thư mục mới: xoá asset cũ trước.
 - Id của từng loại asset:
-  - **Màn hình**: frame dựng từ PSD theo **tên file PSD** (import lại PSD ra frame mới vẫn cập nhật đúng prefab cũ); frame khác theo id node.
+  - **Màn hình**: frame dựng từ PSD theo **tên file PSD** (import lại PSD vẫn cập nhật đúng prefab cũ); frame khác theo id node.
   - **Component**: theo key của Figma.
-  - **Sprite**: theo component, theo tên ảnh trong Common, hoặc theo màn + đường dẫn tên layer (đổi ảnh vẫn cập nhật đúng file).
+  - **Sprite**: theo component, theo dự án + tên ảnh trong Common, hoặc theo màn + đường dẫn tên layer (đổi ảnh vẫn cập nhật đúng file).
 - Lựa chọn thư mục, file vừa import, kiểu text được nhớ riêng từng project (thư mục `UserSettings/`, không commit).
 
 **Thư mục con của Sprite dùng chung** (`Btn/`, `Icon_main/`, `Icon_gear/`…) lấy theo **frame Common**:
@@ -456,12 +489,12 @@ Ngoài ra:
 npm install
 npm run build      # sinh code.js + ui.html (đừng sửa tay 2 file này)
 npm run watch      # tự build lại khi sửa src/, rồi chạy lại plugin trong Figma
-npm test           # test: tên snake_case (cả bản JSX), layer demo_, PSD, text, hash / gộp component, xuất Unity + cấu trúc Common / thư mục (API figma giả lập)
+npm test           # test: tên snake_case (cả bản JSX), tên file PSD, layer demo_, PSD, text, hash / gộp component, giữ constraints, xuất Unity + cấu trúc dự án / Common / thư mục (API figma giả lập)
 npm run sample     # tạo lại samples/sample.psd từ Component/avatar_0.png, avatar_1.png
 FIGMA_UNITY_OUT=out.unity.json node --test test/unity-export.test.mjs   # sinh file JSON mẫu để thử importer Unity
 # FIGMA_UNITY_OUT_TREE / FIGMA_UNITY_OUT_COMMON: JSON mẫu theo cấu trúc Leaderboard + Common
 ```
-- `src/code/*`: chạy trong sandbox Figma. `figma-structure.js`: quy tắc Common / thư mục / prefab (thuần JS).
+- `src/code/*`: chạy trong sandbox Figma. `figma-structure.js`: quy tắc dự án / Common / thư mục / prefab; `carry.js`: giữ constraints khi import lại (thuần JS).
 - `src/ui/*`: chạy trong iframe UI (đọc PSD bằng [ag-psd](https://github.com/Agamnentzar/ag-psd)).
 - `src/common/naming.js`: quy tắc tên. Bản ExtendScript nằm trong đoạn `// <naming>` của script Photoshop;
   `test/naming.test.mjs` kiểm tra 2 bản cho cùng kết quả.

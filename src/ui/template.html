@@ -48,10 +48,12 @@
 </div>
 
 <div class="panel" id="panel-psd">
-  <p class="hint">Layer trùng tên component (đủ tên hoặc phần cuối sau “/”) → instance, chỉnh theo kích thước layer.
+  <p class="hint">Tên file: <b>{dự án}_{tính năng}_{phần}</b> (vd <b>Warrior_Leaderboard_tab_1.psd</b>) → frame
+    <b>Warrior › Leaderboard › Leaderboard_tab_1</b>. Import lại cùng tên → thay frame cũ, giữ constraints.<br>
+    Layer trùng tên component (đủ tên hoặc phần cuối sau “/”) → instance, chỉnh theo kích thước layer.
     Layer khác → ảnh. Group → group. Nên dùng Smart Object cho ảnh là component.</p>
   <label class="check"><input type="checkbox" id="autoShare" checked>
-    <span>Layer cùng tên + cùng hình (được khác kích thước) với màn đã import → component dùng chung ở page <b>Shared</b>, ảnh cũ đổi thành instance</span></label>
+    <span>Layer cùng tên + cùng hình (được khác kích thước) với màn đã import → component dùng chung trong <b>Common</b> của dự án, ảnh cũ đổi thành instance</span></label>
   <label class="check sub"><input type="checkbox" id="sameFile" checked>
     <span>Tính cả layer lặp lại trong cùng 1 file PSD</span></label>
   <label class="check"><input type="checkbox" id="textAsText" checked>
@@ -63,8 +65,8 @@
 
 <div class="panel" id="panel-unity">
   <p class="hint">Chọn frame trên canvas rồi bấm Xuất. Mở file <b>.unity.json</b> trong Unity: <b>Tools → Figma → Unity</b>.<br>
-    • Frame chỉ chứa frame con (vd <b>Leaderboard</b>) = thư mục, mỗi frame con = 1 prefab. Frame khác = 1 prefab.<br>
-    • Frame <b>Common</b>: sprite dùng chung (frame con = thư mục). Layer cùng tên ở màn khác dùng lại sprite này.<br>
+    • Dự án › tính năng (vd <b>Leaderboard</b>) = thư mục › mỗi frame con = 1 prefab <b>Leaderboard/…</b>.<br>
+    • Frame <b>Common</b> của dự án: sprite dùng chung (frame con = thư mục). Layer cùng tên trong dự án dùng lại sprite này.<br>
     • Layer / text tên <b>demo_*</b> không xuất.</p>
   <div id="selection">Chưa chọn gì</div>
   <label>Text trong Unity</label>
